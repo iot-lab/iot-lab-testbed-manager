@@ -5,22 +5,33 @@ import logging
 from fastapi import APIRouter, Body, Depends, HTTPException, status
 
 from app.core.deps import get_experiment_service
+from app.core.security import get_admin_user
+from app.schemas.user import User
 from app.services.experiment_service import ExperimentService
 
 router = APIRouter(prefix="/oar", tags=["oar"])
 logger = logging.getLogger(__name__)
 
 
+def _job_id(body: dict) -> int:
+    """Extract the OAR job id. The scheduler sends `jobid`; older clients use `id`."""
+    raw = body.get("jobid")
+    if raw is None:
+        raw = body.get("id")
+    if raw is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Missing experiment id")
+    return int(raw)
+
+
 @router.post("/prologue")
 async def oar_prologue(
     body: dict = Body(...),
+    admin_user: User = Depends(get_admin_user),
     service: ExperimentService = Depends(get_experiment_service),
 ):
-    exp_id = body.get("id")
-    if not exp_id:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Missing experiment id")
+    exp_id = _job_id(body)
     try:
-        await service.start_experiment(int(exp_id))
+        await service.start_experiment(exp_id)
     except Exception as exc:
         logger.exception("Prologue failed for experiment %s", exp_id)
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))
@@ -29,13 +40,12 @@ async def oar_prologue(
 @router.post("/epilogue")
 async def oar_epilogue(
     body: dict = Body(...),
+    admin_user: User = Depends(get_admin_user),
     service: ExperimentService = Depends(get_experiment_service),
 ):
-    exp_id = body.get("id")
-    if not exp_id:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Missing experiment id")
+    exp_id = _job_id(body)
     try:
-        await service.stop_experiment_sites(int(exp_id))
+        await service.stop_experiment_sites(exp_id)
     except Exception as exc:
         logger.exception("Epilogue failed for experiment %s", exp_id)
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))

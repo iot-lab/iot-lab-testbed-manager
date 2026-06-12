@@ -500,29 +500,50 @@ def test_update_statistics(as_admin):
 # ─── oar (prologue/epilogue) ───────────────────────────────────────────────────
 
 
-def test_oar_prologue(client):
+def test_oar_prologue(as_admin):
     svc = AsyncMock()
     svc.start_experiment.return_value = None
     app.dependency_overrides[get_experiment_service] = lambda: svc
-    r = client.post("/oar/prologue", json={"id": 42})
+    r = as_admin.post("/oar/prologue", json={"jobid": 42})
     assert r.status_code == 200
+    svc.start_experiment.assert_awaited_once_with(42)
 
 
-def test_oar_epilogue(client):
+def test_oar_prologue_accepts_legacy_id(as_admin):
+    svc = AsyncMock()
+    svc.start_experiment.return_value = None
+    app.dependency_overrides[get_experiment_service] = lambda: svc
+    r = as_admin.post("/oar/prologue", json={"id": 42})
+    assert r.status_code == 200
+    svc.start_experiment.assert_awaited_once_with(42)
+
+
+def test_oar_epilogue(as_admin):
     svc = AsyncMock()
     svc.stop_experiment_sites.return_value = None
     app.dependency_overrides[get_experiment_service] = lambda: svc
-    r = client.post("/oar/epilogue", json={"id": 42})
+    r = as_admin.post("/oar/epilogue", json={"jobid": 42})
     assert r.status_code == 200
+    svc.stop_experiment_sites.assert_awaited_once_with(42)
 
 
-def test_oar_prologue_missing_id(client):
-    r = client.post("/oar/prologue", json={})
+def test_oar_prologue_requires_admin(as_user):
+    r = as_user.post("/oar/prologue", json={"jobid": 42})
+    assert r.status_code == 403
+
+
+def test_oar_epilogue_requires_admin(as_user):
+    r = as_user.post("/oar/epilogue", json={"jobid": 42})
+    assert r.status_code == 403
+
+
+def test_oar_prologue_missing_id(as_admin):
+    r = as_admin.post("/oar/prologue", json={})
     assert r.status_code == 400
 
 
-def test_oar_epilogue_missing_id(client):
-    r = client.post("/oar/epilogue", json={})
+def test_oar_epilogue_missing_id(as_admin):
+    r = as_admin.post("/oar/epilogue", json={})
     assert r.status_code == 400
 
 
