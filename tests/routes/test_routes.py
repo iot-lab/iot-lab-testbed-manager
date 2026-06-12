@@ -320,6 +320,14 @@ def test_activate_user(client):
     assert r.status_code == 200
 
 
+def test_activate_user_invalid_hash(client):
+    svc = AsyncMock()
+    app.dependency_overrides[get_users_service] = lambda: svc
+    r = client.post("/users/activate", json={"hash": "not-a-valid-hash"})
+    assert r.status_code == 400
+    svc.activate_user.assert_not_called()
+
+
 def test_activate_user_missing_hash(client):
     r = client.post("/users/activate", json={})
     assert r.status_code == 400
@@ -604,6 +612,9 @@ def test_delete_user_admin(as_admin):
     app.dependency_overrides[get_users_service] = lambda: svc
     r = as_admin.delete("/users/alice")
     assert r.status_code == 200
+    # The admin route always hard-deletes the LDAP account.
+    assert svc.delete_user.await_args.kwargs["admin"] is True
+    assert svc.delete_user.await_args.kwargs["mailing_list"] is True
 
 
 def test_delete_activation_files_user_gets_403(as_user):

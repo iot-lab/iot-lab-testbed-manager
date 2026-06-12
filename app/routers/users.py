@@ -1,12 +1,13 @@
 """Users router — admin user management (path prefix /users)."""
 
 import logging
+import re
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 
 from app.core.deps import get_users_service
 from app.core.security import get_admin_user, is_optional_admin
-from app.schemas.user import SendEmailRequest, User, UserState
+from app.schemas.user import HASH_PATTERN, SendEmailRequest, User, UserState
 from app.services.users_service import UsersService
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -47,6 +48,10 @@ async def activate_user(
     if not sha256:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, detail="Missing activation hash"
+        )
+    if not re.match(HASH_PATTERN, sha256):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, detail=f"Invalid hash value: {sha256}"
         )
     try:
         await service.activate_user(sha256)
@@ -143,13 +148,14 @@ async def delete_activation_files(
 @router.delete("/{login}")
 async def delete_user(
     login: str,
-    admin: bool = Query(default=False),
-    mailing_list: bool = Query(default=False),
+    mailing_list: bool = Query(default=True, alias="mailing-list"),
     admin_user: User = Depends(get_admin_user),
     service: UsersService = Depends(get_users_service),
 ):
+    # The admin route hard-deletes the LDAP account (admin=True), matching the
+    # original Java behavior; self-service deletion (/user) only deactivates.
     try:
         user = User(login=login)
-        await service.delete_user(user, admin=admin, mailing_list=mailing_list)
+        await service.delete_user(user, admin=True, mailing_list=mailing_list)
     except Exception as exc:
         raise _err(exc)
