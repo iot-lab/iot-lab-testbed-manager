@@ -1,12 +1,28 @@
 """Tests for firmware utility functions: detect_format and decode_base64_if_needed."""
 
+import hashlib
+
 from app.utils.firmware import (
     FirmwareFormat,
     decode_base64_bytes,
     decode_base64_if_needed,
     detect_format,
     detect_format_bytes,
+    firmware_md5_name,
 )
+
+
+class TestFirmwareMd5Name:
+    def test_prefixes_with_md5(self):
+        content = b"\x7fELF" + b"\x00" * 8
+        md5 = hashlib.md5(content).hexdigest()
+        assert firmware_md5_name("fw.elf", content) == f"{md5}_fw.elf"
+
+    def test_already_prefixed_unchanged(self):
+        content = b"\x7fELF" + b"\x00" * 8
+        md5 = hashlib.md5(content).hexdigest()
+        name = f"{md5}_fw.elf"
+        assert firmware_md5_name(name, content) == name
 
 
 class TestDetectFormatBytes:

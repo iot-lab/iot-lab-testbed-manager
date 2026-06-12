@@ -1,4 +1,5 @@
 import base64
+import hashlib
 from enum import StrEnum
 from pathlib import Path
 
@@ -29,6 +30,18 @@ def detect_format(path: Path) -> FirmwareFormat:
         return detect_format_bytes(path.read_bytes())
     except OSError:
         return FirmwareFormat.UNKNOWN
+
+
+def firmware_md5_name(name: str, content: bytes) -> str:
+    """Prefix a firmware name with the md5 of its content for dedup/versioning.
+
+    Returns the name unchanged when it already starts with that md5 (matches the
+    original Java ExperimentsValidator.getFirmwareName).
+    """
+    md5 = hashlib.md5(content).hexdigest()  # noqa: S324 - content addressing, not security
+    if name.startswith(md5):
+        return name
+    return f"{md5}_{name}"
 
 
 def decode_base64_bytes(content: bytes) -> bytes:

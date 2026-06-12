@@ -456,10 +456,12 @@ class ExperimentService:
         user_login: str,
     ) -> dict:
         """Submit a new experiment: validate, save files, call OAR."""
-        import shutil
-        import tempfile
-
-        from app.utils.firmware import decode_base64_if_needed, detect_format
+        from app.utils.firmware import (
+            decode_base64_bytes,
+            detect_format,
+            detect_format_bytes,
+            firmware_md5_name,
+        )
 
         data = json.loads(exp_json)
         if data.get("type") == "alias":
@@ -469,58 +471,59 @@ class ExperimentService:
         else:
             exp = PhysicalNodesExperiment.model_validate(data)
 
-        # Write firmware to temp dir and decode base64 if needed
-        tmp_dir = Path(tempfile.mkdtemp())
-        try:
-            decoded_firmware: dict[str, bytes] = {}
-            exp_firmwares: dict[str, str] = {}
-            for name, content in firmware_files.items():
-                tmp_fw = tmp_dir / name
-                tmp_fw.write_bytes(content)
-                decode_base64_if_needed(tmp_fw)
-                decoded_firmware[name] = tmp_fw.read_bytes()
-                exp_firmwares[name] = detect_format(tmp_fw).value
+        # Decode firmware in memory and rename each upload to "<md5>_<name>"
+        # (unless already prefixed), mirroring the Java firmware naming. The
+        # firmware associations are rewritten to reference the prefixed names.
+        decoded_firmware: dict[str, bytes] = {}
+        exp_firmwares: dict[str, str] = {}
+        upload_md5_names: dict[str, str] = {}
+        for name, content in firmware_files.items():
+            decoded = decode_base64_bytes(content)
+            md5_name = firmware_md5_name(name, decoded)
+            upload_md5_names[name] = md5_name
+            decoded_firmware[md5_name] = decoded
+            exp_firmwares[md5_name] = detect_format_bytes(decoded).value
 
-            # Firmware associations may reference a firmware already stored in
-            # the user's library instead of re-uploading it; resolve those.
-            for name in exp.get_firmware_names():
-                if name in exp_firmwares:
-                    continue
-                try:
-                    stored = self._firmwares.get_firmware_file(user_login, name)
-                    exp_firmwares[name] = detect_format(stored).value
-                except FileNotFoundError:
-                    continue
+        for fa in exp.firmwareassociations or []:
+            if fa.firmwarename in upload_md5_names:
+                fa.firmwarename = upload_md5_names[fa.firmwarename]
 
-            # Coherence checks: duration/name, nodes against the testbed
-            # inventory, firmware associations against attached files, and
-            # profile associations against the user's profile store.
-            nodes_properties = await self._oar.get_nodes_properties_by_na()
-            exp_profiles = self._resolve_exp_profiles(exp, user_login)
-            exp.check_experiment(nodes_properties, exp_firmwares, exp_profiles)
+        # Firmware associations may instead reference a firmware already stored
+        # in the user's library; resolve those by their stored (md5) name.
+        for name in exp.get_firmware_names():
+            if name in exp_firmwares:
+                continue
+            try:
+                stored = self._firmwares.get_firmware_file(user_login, name)
+                exp_firmwares[name] = detect_format(stored).value
+            except FileNotFoundError:
+                continue
 
-            if isinstance(exp, PhysicalNodesExperiment):
-                await self._oar.check_job_resources_state(
-                    user_login, set(exp.nodes or [])
-                )
-            elif isinstance(exp, AliasNodesExperiment):
-                pass  # cluster size handled inside submit_job
+        # Coherence checks: duration/name, nodes against the testbed inventory,
+        # firmware associations against attached files, and profile
+        # associations against the user's profile store.
+        nodes_properties = await self._oar.get_nodes_properties_by_na()
+        exp_profiles = self._resolve_exp_profiles(exp, user_login)
+        exp.check_experiment(nodes_properties, exp_firmwares, exp_profiles)
 
-            ret = await self._oar.submit_job(exp, user_login)
-            exp_id = ret.get("id")
-            if exp_id:
-                exp_dir = self._exp_dir(user_login, int(exp_id))
-                _create_lock(exp_dir)
-                try:
-                    _write_experiment(exp_dir, int(exp_id), exp)
-                    for name, content in decoded_firmware.items():
-                        (exp_dir / name).write_bytes(content)
-                    for name, content in script_files.items():
-                        (exp_dir / name).write_bytes(content)
-                finally:
-                    _delete_lock(exp_dir)
-        finally:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+        if isinstance(exp, PhysicalNodesExperiment):
+            await self._oar.check_job_resources_state(user_login, set(exp.nodes or []))
+        elif isinstance(exp, AliasNodesExperiment):
+            pass  # cluster size handled inside submit_job
+
+        ret = await self._oar.submit_job(exp, user_login)
+        exp_id = ret.get("id")
+        if exp_id:
+            exp_dir = self._exp_dir(user_login, int(exp_id))
+            _create_lock(exp_dir)
+            try:
+                _write_experiment(exp_dir, int(exp_id), exp)
+                for name, content in decoded_firmware.items():
+                    (exp_dir / name).write_bytes(content)
+                for name, content in script_files.items():
+                    (exp_dir / name).write_bytes(content)
+            finally:
+                _delete_lock(exp_dir)
 
         return ret
 

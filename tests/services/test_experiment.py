@@ -645,6 +645,11 @@ class TestSubmitExperiment:
             name="t",
             duration=60,
             nodes=["m3-1.grenoble.iot-lab.info"],
+            firmwareassociations=[
+                FirmwareAssociation(
+                    firmwarename="fw.elf", nodes=["m3-1.grenoble.iot-lab.info"]
+                )
+            ],
         )
         fw_content = b"\x7fELF" + b"\x00" * 64
         await svc.submit_experiment(
@@ -654,8 +659,15 @@ class TestSubmitExperiment:
             "alice",
         )
         exp_dir = Path(svc_settings.experiments_home_path) / "alice" / "77"
-        assert (exp_dir / "fw.elf").exists()
+        # The firmware is stored under its md5-prefixed name.
+        import hashlib
+
+        md5 = hashlib.md5(fw_content).hexdigest()
+        assert (exp_dir / f"{md5}_fw.elf").exists()
         assert (exp_dir / "run.sh").exists()
+        # The stored experiment references the prefixed firmware name too.
+        stored = _read_experiment(exp_dir, 77)
+        assert stored.firmwareassociations[0].firmwarename == f"{md5}_fw.elf"
 
 
 class TestStartExperiment:
