@@ -187,5 +187,8 @@ class NodesService:
     async def send_update_nodes_properties(self) -> None:
         from app.services.experiment_service import _dispatch_put
 
+        # Reload the cached testbed inventory, then notify the site managers
+        # (mirrors the original NodesResource.updateNodes behavior).
+        await self._oar.refresh_resources_properties()
         sites = set(self._settings.site_manager_map.keys())
         await _dispatch_put(self._site_map(), "nodes", sites)

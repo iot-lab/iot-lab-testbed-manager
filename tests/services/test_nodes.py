@@ -352,3 +352,5 @@ class TestNodesServiceSendUpdateNodesProperties:
         _, path_arg, sites_arg = mock_put.call_args[0]
         assert path_arg == "nodes"
         assert "grenoble" in sites_arg
+        # The cached testbed inventory is reloaded as part of the update.
+        oar_client.refresh_resources_properties.assert_awaited_once()

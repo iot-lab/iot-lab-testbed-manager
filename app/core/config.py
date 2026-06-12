@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     api_port: int = 8081
     api_prefix: str = "/api"
 
+    # How often the cached testbed inventory (node properties) is refreshed.
+    node_cache_ttl_seconds: int = 600
+
     # LDAP
     ldap_host: str
     ldap_people_dn: str

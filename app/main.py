@@ -1,7 +1,14 @@
+import asyncio
+import contextlib
+import logging
+from collections.abc import AsyncIterator
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.clients.oar_client import OarClient
 from app.core.config import get_settings
+from app.core.node_cache import get_node_cache, refresh_loop
 from app.routers import (
     drawgantt,
     experiments,
@@ -16,12 +23,37 @@ from app.routers import (
     users,
 )
 
+logger = logging.getLogger(__name__)
 settings = get_settings()
+
+
+@contextlib.asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Warm and periodically refresh the node-properties cache."""
+    oar_client = OarClient(settings)
+    cache = get_node_cache()
+    loader = oar_client._fetch_resources_properties
+
+    # Warm the cache at startup; don't block startup if OAR is unreachable.
+    with contextlib.suppress(Exception):
+        await cache.refresh(loader)
+
+    task = asyncio.create_task(
+        refresh_loop(cache, loader, settings.node_cache_ttl_seconds)
+    )
+    try:
+        yield
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
 
 app = FastAPI(
     title="IoT-LAB Testbed Manager",
     version="2.0.0",
     root_path=settings.api_prefix,
+    lifespan=lifespan,
 )
 
 app.add_middleware(

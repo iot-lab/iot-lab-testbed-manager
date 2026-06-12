@@ -6,6 +6,7 @@ from typing import Any
 from app.clients.postgres_client import PostgresClient
 from app.clients.rest_client import RestClient, RestClientError
 from app.core.config import Settings
+from app.core.node_cache import get_node_cache
 from app.schemas.experiment import AliasNodesExperiment, PhysicalNodesExperiment
 from app.schemas.node import PropertyName
 from app.schemas.oar import JobDetails, NodeState, Resource
@@ -232,7 +233,7 @@ class OarClient:
         except (RestClientError, KeyError, ValueError, json.JSONDecodeError) as exc:
             raise OarException("OAR stop job error") from exc
 
-    async def get_resources_properties(self) -> dict[int, dict[str, str]]:
+    async def _fetch_resources_properties(self) -> dict[int, dict[str, str]]:
         try:
             raw = await self._rest.get(f"resources/full.json?limit={_OAR_LIMIT}")
             data = json.loads(raw)
@@ -250,6 +251,18 @@ class OarClient:
             if props.get("production") != "NO":
                 result[res_id] = props
         return result
+
+    async def get_resources_properties(self) -> dict[int, dict[str, str]]:
+        """Return resources-by-id, served from the process-wide TTL cache.
+
+        The testbed inventory rarely changes, so it is fetched from OAR once and
+        shared across requests until it expires or an admin updates the nodes.
+        """
+        return await get_node_cache().get(self._fetch_resources_properties)
+
+    async def refresh_resources_properties(self) -> None:
+        """Force a reload of the node-properties cache from OAR."""
+        await get_node_cache().refresh(self._fetch_resources_properties)
 
     async def get_nodes_properties_by_na(self) -> dict[str, dict[str, str]]:
         by_id = await self.get_resources_properties()
