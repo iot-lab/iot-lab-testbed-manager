@@ -18,6 +18,11 @@ class Settings(BaseSettings):
     # How often the cached testbed inventory (node properties) is refreshed.
     node_cache_ttl_seconds: int = 600
 
+    # Hour of day (local time) for the nightly background jobs. Set
+    # statistics_hour to a negative value to disable the statistics task.
+    statistics_hour: int = 4
+    activation_cleanup_hour: int = 3
+
     # LDAP
     ldap_host: str
     ldap_people_dn: str

@@ -11,6 +11,11 @@ from app.clients.postgres_client import close_pools
 from app.clients.rest_client import close_clients
 from app.core.config import get_settings
 from app.core.node_cache import get_node_cache, refresh_loop
+from app.core.scheduler import (
+    daily_task,
+    purge_activation_files_job,
+    update_statistics_job,
+)
 from app.routers import (
     drawgantt,
     experiments,
@@ -40,15 +45,38 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     with contextlib.suppress(Exception):
         await cache.refresh(loader)
 
-    task = asyncio.create_task(
-        refresh_loop(cache, loader, settings.node_cache_ttl_seconds)
-    )
+    tasks = [
+        asyncio.create_task(
+            refresh_loop(cache, loader, settings.node_cache_ttl_seconds)
+        )
+    ]
+    if settings.statistics_hour >= 0:
+        tasks.append(
+            asyncio.create_task(
+                daily_task(
+                    settings.statistics_hour,
+                    lambda: update_statistics_job(settings),
+                    "statistics",
+                )
+            )
+        )
+        tasks.append(
+            asyncio.create_task(
+                daily_task(
+                    settings.activation_cleanup_hour,
+                    lambda: purge_activation_files_job(settings),
+                    "activation-cleanup",
+                )
+            )
+        )
     try:
         yield
     finally:
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
         await close_pools()
         await close_clients()
 
