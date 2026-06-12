@@ -28,7 +28,7 @@ def _err(exc: Exception) -> HTTPException:
 async def get_nodes(
     site: str = "all",
     archi: str = "all",
-    state: str = "alive",
+    state: str = "all",
     current_user: User = Depends(get_current_user),
     service: ExperimentsService = Depends(get_experiments_service),
 ):
@@ -45,7 +45,7 @@ async def get_nodes(
 async def get_nodes_ids(
     site: str = "all",
     archi: str = "all",
-    state: str = "alive",
+    state: str = "all",
     current_user: User = Depends(get_current_user),
     service: ExperimentsService = Depends(get_experiments_service),
 ):

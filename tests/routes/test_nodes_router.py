@@ -39,6 +39,15 @@ def as_admin(client):
 
 
 class TestGetNodes:
+    def test_default_state_is_all(self, as_user):
+        svc = AsyncMock()
+        svc.get_nodes.return_value = []
+        app.dependency_overrides[get_experiments_service] = lambda: svc
+        r = as_user.get("/nodes")
+        assert r.status_code == 200
+        # site, archi, state default to "all" (matching the original Java).
+        assert svc.get_nodes.await_args.args[1:] == ("all", "all", "all")
+
     def test_403_on_permission_error(self, as_user):
         svc = AsyncMock()
         svc.get_nodes.side_effect = PermissionError("forbidden")
