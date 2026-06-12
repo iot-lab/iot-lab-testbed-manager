@@ -289,9 +289,30 @@ class ExperimentService:
     def __init__(self, oar_client: OarClient, settings: Settings):
         self._oar = oar_client
         self._settings = settings
+        from app.services.firmware_service import FirmwareService
+        from app.services.profiles_service import ProfilesService
+
+        self._firmwares = FirmwareService(settings)
+        self._profiles = ProfilesService(settings)
 
     def _site_map(self) -> dict[str, str]:
         return self._settings.site_manager_map
+
+    def _resolve_exp_profiles(self, exp, user_login: str) -> dict:
+        """Load the profiles referenced by the experiment from the user's store."""
+        from app.services.profiles_service import _read_profile
+
+        resolved = {}
+        for name in exp.get_profile_names():
+            if exp.profiles and name in exp.profiles:
+                continue
+            try:
+                resolved[name] = _read_profile(
+                    self._profiles._profile_dir(user_login), name
+                )
+            except FileNotFoundError:
+                continue
+        return resolved
 
     def _exp_dir(self, user_login: str, exp_id: int) -> Path:
         return _exp_dir(self._settings, user_login, exp_id)
@@ -438,7 +459,7 @@ class ExperimentService:
         import shutil
         import tempfile
 
-        from app.utils.firmware import decode_base64_if_needed
+        from app.utils.firmware import decode_base64_if_needed, detect_format
 
         data = json.loads(exp_json)
         if data.get("type") == "alias":
@@ -448,17 +469,35 @@ class ExperimentService:
         else:
             exp = PhysicalNodesExperiment.model_validate(data)
 
-        exp.check_base()
-
         # Write firmware to temp dir and decode base64 if needed
         tmp_dir = Path(tempfile.mkdtemp())
         try:
             decoded_firmware: dict[str, bytes] = {}
+            exp_firmwares: dict[str, str] = {}
             for name, content in firmware_files.items():
                 tmp_fw = tmp_dir / name
                 tmp_fw.write_bytes(content)
                 decode_base64_if_needed(tmp_fw)
                 decoded_firmware[name] = tmp_fw.read_bytes()
+                exp_firmwares[name] = detect_format(tmp_fw).value
+
+            # Firmware associations may reference a firmware already stored in
+            # the user's library instead of re-uploading it; resolve those.
+            for name in exp.get_firmware_names():
+                if name in exp_firmwares:
+                    continue
+                try:
+                    stored = self._firmwares.get_firmware_file(user_login, name)
+                    exp_firmwares[name] = detect_format(stored).value
+                except FileNotFoundError:
+                    continue
+
+            # Coherence checks: duration/name, nodes against the testbed
+            # inventory, firmware associations against attached files, and
+            # profile associations against the user's profile store.
+            nodes_properties = await self._oar.get_nodes_properties_by_na()
+            exp_profiles = self._resolve_exp_profiles(exp, user_login)
+            exp.check_experiment(nodes_properties, exp_firmwares, exp_profiles)
 
             if isinstance(exp, PhysicalNodesExperiment):
                 await self._oar.check_job_resources_state(

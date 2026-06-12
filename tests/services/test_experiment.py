@@ -1,6 +1,5 @@
 """Tests for ExperimentService and its pure helpers."""
 
-import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -33,7 +32,6 @@ from app.services.experiment_service import (
     _write_experiment,
     _write_wstoken,
 )
-
 
 # ─── filesystem helper tests ──────────────────────────────────────────────────
 
@@ -569,6 +567,9 @@ class TestGetExperimentArchive:
 class TestSubmitExperiment:
     async def test_physical_experiment_submitted(self, svc, oar, svc_settings):
         oar.check_job_resources_state.return_value = None
+        oar.get_nodes_properties_by_na.return_value = {
+            "m3-1.grenoble.iot-lab.info": {"site": "grenoble", "archi": "m3:at86rf231"}
+        }
         oar.submit_job.return_value = {"id": 99}
         exp = PhysicalNodesExperiment(
             name="myexp",
@@ -580,7 +581,37 @@ class TestSubmitExperiment:
         )
         assert result == {"id": 99}
 
+    async def test_unknown_node_rejected(self, svc, oar, svc_settings):
+        oar.get_nodes_properties_by_na.return_value = {}
+        exp = PhysicalNodesExperiment(
+            name="myexp", duration=60, nodes=["m3-1.grenoble.iot-lab.info"]
+        )
+        with pytest.raises(ValueError, match="Invalid experiment nodes part"):
+            await svc.submit_experiment(exp.model_dump_json().encode(), {}, {}, "alice")
+        oar.submit_job.assert_not_called()
+
+    async def test_firmware_association_without_file_rejected(
+        self, svc, oar, svc_settings
+    ):
+        oar.get_nodes_properties_by_na.return_value = {
+            "m3-1.grenoble.iot-lab.info": {"site": "grenoble", "archi": "m3:at86rf231"}
+        }
+        exp = PhysicalNodesExperiment(
+            name="myexp",
+            duration=60,
+            nodes=["m3-1.grenoble.iot-lab.info"],
+            firmwareassociations=[
+                FirmwareAssociation(
+                    firmwarename="fw.elf", nodes=["m3-1.grenoble.iot-lab.info"]
+                )
+            ],
+        )
+        with pytest.raises(ValueError, match="You must attach firmware"):
+            await svc.submit_experiment(exp.model_dump_json().encode(), {}, {}, "alice")
+        oar.submit_job.assert_not_called()
+
     async def test_alias_experiment_submitted(self, svc, oar, svc_settings):
+        oar.get_nodes_properties_by_na.return_value = {}
         oar.submit_job.return_value = {"id": 55}
         exp = AliasNodesExperiment(
             name="alias",
@@ -606,6 +637,9 @@ class TestSubmitExperiment:
 
     async def test_files_written_to_exp_dir(self, svc, oar, svc_settings):
         oar.check_job_resources_state.return_value = None
+        oar.get_nodes_properties_by_na.return_value = {
+            "m3-1.grenoble.iot-lab.info": {"site": "grenoble", "archi": "m3:at86rf231"}
+        }
         oar.submit_job.return_value = {"id": 77}
         exp = PhysicalNodesExperiment(
             name="t",
@@ -837,7 +871,6 @@ class TestReloadExperiment:
 
 class TestRunExperimentScripts:
     async def test_dispatches_script(self, svc, oar, svc_settings):
-        import json
 
         oar.get_job_details.return_value = _make_job(
             nodes=["m3-1.grenoble.iot-lab.info"]

@@ -6,6 +6,7 @@ from app.schemas.experiment import (
     AliasNodesExperiment,
     FirmwareAssociation,
     PhysicalNodesExperiment,
+    ProfileAssociation,
     ScriptAssociation,
     SiteAssociations,
 )
@@ -82,6 +83,49 @@ class TestPhysicalExperiment:
         )
         with pytest.raises(ValueError, match="Invalid experiment nodes"):
             exp.check_nodes({})
+
+    def test_check_experiment_firmware_on_a8_rejected(self):
+        node = "a8-1.grenoble.iot-lab.info"
+        exp = PhysicalNodesExperiment(
+            name="t",
+            duration=60,
+            nodes=[node],
+            firmwareassociations=[
+                FirmwareAssociation(firmwarename="fw.elf", nodes=[node])
+            ],
+        )
+        props = {node: {"site": "grenoble", "archi": "a8:at86rf231"}}
+        with pytest.raises(ValueError, match="not available for"):
+            exp.check_experiment(props, {"fw.elf": "ELF"}, {})
+
+    def test_check_experiment_node_associated_with_several_firmwares(self):
+        node = "m3-1.grenoble.iot-lab.info"
+        exp = PhysicalNodesExperiment(
+            name="t",
+            duration=60,
+            nodes=[node],
+            firmwareassociations=[
+                FirmwareAssociation(firmwarename="a.elf", nodes=[node]),
+                FirmwareAssociation(firmwarename="b.elf", nodes=[node]),
+            ],
+        )
+        props = {node: {"site": "grenoble", "archi": "m3:at86rf231"}}
+        with pytest.raises(ValueError, match="several firmwares"):
+            exp.check_experiment(props, {"a.elf": "ELF", "b.elf": "ELF"}, {})
+
+    def test_check_experiment_unknown_profile_rejected(self):
+        node = "m3-1.grenoble.iot-lab.info"
+        exp = PhysicalNodesExperiment(
+            name="t",
+            duration=60,
+            nodes=[node],
+            profileassociations=[
+                ProfileAssociation(profilename="myprofile", nodes=[node])
+            ],
+        )
+        props = {node: {"site": "grenoble", "archi": "m3:at86rf231"}}
+        with pytest.raises(ValueError, match="doesn't exist"):
+            exp.check_experiment(props, {}, {})
 
 
 class TestAliasExperiment:

@@ -156,6 +156,109 @@ class _ExperimentBase(BaseModel):
         if self.name and not re.match(NAME_PATTERN, self.name):
             raise ValueError("Invalid experiment name")
 
+    def check_firmware_associations(
+        self,
+        exp_firmwares: dict[str, str],
+        exp_nodes: set[str],
+        archi_by_node: dict[str, str],
+    ) -> None:
+        """Validate firmware associations against attached firmware files.
+
+        `exp_firmwares` maps firmware name -> detected format (ELF/HEX/BIN).
+        """
+        if not self.firmwareassociations:
+            return
+        if not exp_firmwares:
+            raise ValueError("You must attach firmware files")
+        fa_nodes: set[str] = set()
+        for fa in self.firmwareassociations:
+            if not fa.check_firmware_name():
+                raise ValueError("Invalid firmware file name")
+            if fa.firmwarename not in exp_firmwares:
+                raise ValueError(f"You must attach firmware {fa.firmwarename} file")
+            for node in fa.nodes or []:
+                if node not in exp_nodes:
+                    raise ValueError(f"{node} is not present in experiment nodes part")
+                if node in fa_nodes:
+                    raise ValueError(f"{node} is associated with several firmwares")
+                fa_nodes.add(node)
+                archi = archi_by_node.get(node, "")
+                if "custom" in archi or "m3" in archi:
+                    continue
+                if "a8" in archi or "des" in archi:
+                    raise ValueError(
+                        f"Firmware association is not available for {archi} nodes"
+                    )
+
+    def check_profile_associations(
+        self,
+        exp_profiles: dict[str, "Profile"],
+        exp_nodes: set[str],
+        archi_by_node: dict[str, str],
+    ) -> None:
+        """Validate profile associations and pull referenced profiles inline."""
+        if not self.profileassociations:
+            return
+        pa_nodes: set[str] = set()
+        for pa in self.profileassociations:
+            if not pa.check_profile_name():
+                raise ValueError("Invalid profile name")
+            name = pa.profilename or ""
+            if not self.profiles or name not in self.profiles:
+                if name not in exp_profiles:
+                    raise ValueError(f"Profile {name} doesn't exist")
+                if self.profiles is None:
+                    self.profiles = {}
+                self.profiles[name] = exp_profiles[name]
+            profile = self.profiles[name]
+            for node in pa.nodes or []:
+                if node not in exp_nodes:
+                    raise ValueError(f"{node} is not present in experiment nodes part")
+                if node in pa_nodes:
+                    raise ValueError(f"{node} is associated with several profiles")
+                pa_nodes.add(node)
+                archi = archi_by_node.get(node, "")
+                if "des" in archi:
+                    raise ValueError(
+                        "Profile association is not available for DES nodes"
+                    )
+                if "m3" in archi and profile.nodearch != "m3":
+                    raise ValueError(f"Invalid profile type for {node}")
+                if "a8" in archi and profile.nodearch != "a8":
+                    raise ValueError(f"Invalid profile type for {node}")
+
+    def check_experiment(
+        self,
+        nodes_properties: dict[str, dict[str, str]],
+        exp_firmwares: dict[str, str],
+        exp_profiles: dict[str, "Profile"],
+    ) -> None:
+        """Full coherence check run at submission time (see Java checkExperiment)."""
+        self.check_base()
+        exp_nodes = self.check_nodes(nodes_properties)
+        archi_by_node = self._archi_by_node(nodes_properties)
+        self.check_firmware_associations(exp_firmwares, exp_nodes, archi_by_node)
+        self.check_profile_associations(exp_profiles, exp_nodes, archi_by_node)
+        if self.siteassociations:
+            self.siteassociations.check_site_associations(
+                self.get_sites(nodes_properties)
+            )
+        if self.profiles:
+            for profile in self.profiles.values():
+                profile.validate_fields()
+
+    def check_nodes(self, nodes_properties: dict[str, dict[str, str]]) -> set[str]:
+        raise NotImplementedError
+
+    def _archi_by_node(
+        self, nodes_properties: dict[str, dict[str, str]]
+    ) -> dict[str, str]:
+        """Map each experiment node/alias to its archi string."""
+        raise NotImplementedError
+
+    def get_sites(self, nodes_properties: dict[str, dict[str, str]]) -> set[str]:
+        raise NotImplementedError
+
 
 class PhysicalNodesExperiment(_ExperimentBase):
     type: Literal["physical"] = "physical"
@@ -174,6 +277,15 @@ class PhysicalNodesExperiment(_ExperimentBase):
         if unknown:
             raise ValueError(f"Invalid experiment nodes part: {unknown}")
         return set(self.nodes)
+
+    def _archi_by_node(
+        self, nodes_properties: dict[str, dict[str, str]]
+    ) -> dict[str, str]:
+        return {
+            n: nodes_properties[n].get("archi", "")
+            for n in (self.nodes or [])
+            if n in nodes_properties
+        }
 
     def get_sites(self, nodes_properties: dict[str, dict[str, str]]) -> set[str]:
         return {
@@ -272,6 +384,17 @@ class AliasNodesExperiment(_ExperimentBase):
             if node.nbnodes <= 0:
                 raise ValueError("Number of nodes must be positive")
         return aliases
+
+    def _archi_by_node(
+        self, nodes_properties: dict[str, dict[str, str]]
+    ) -> dict[str, str]:
+        return {
+            (node.alias or ""): (
+                str(node.properties.archi) if node.properties.archi else ""
+            )
+            for node in (self.nodes or [])
+            if node.properties
+        }
 
     def get_sites(self, nodes_properties: dict[str, dict[str, str]]) -> set[str]:
         return {
