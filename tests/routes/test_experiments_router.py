@@ -1,13 +1,17 @@
 """Coverage tests for experiments router — error branches, multipart parsing, node commands."""
 
 import json
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app.core.deps import get_experiment_service, get_experiments_service, get_nodes_service
+from app.core.deps import (
+    get_experiment_service,
+    get_experiments_service,
+    get_nodes_service,
+)
 from app.core.security import get_admin_user, get_current_user
 from app.main import app
 from app.schemas.user import User
@@ -208,7 +212,19 @@ class TestGetExperimentNodesIds:
         assert r.status_code == 200
         data = r.json()
         assert "items" in data
-        assert data["items"][0]["grenoble"]["m3"][0] == 1
+        # Java-compatible output: a per-site dict with archi -> range string.
+        assert data["items"][0]["grenoble"]["m3"] == "1"
+
+    def test_range_string_format(self, as_user):
+        svc = AsyncMock()
+        svc.get_experiment_nodes.return_value = [
+            {"site": "grenoble", "archi": "m3:at86rf231", "uid": str(i)}
+            for i in (1, 2, 3, 7)
+        ]
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.get("/experiments/42/nodes_ids")
+        assert r.status_code == 200
+        assert r.json()["items"][0]["grenoble"]["m3"] == "1-3+7"
 
     def test_500_on_exception(self, as_user):
         svc = AsyncMock()

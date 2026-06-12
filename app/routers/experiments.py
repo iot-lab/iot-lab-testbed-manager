@@ -199,17 +199,30 @@ async def get_experiment_nodes_ids(
     current_user: User = Depends(get_current_user),
     service: ExperimentService = Depends(get_experiment_service),
 ):
+    from app.schemas.nodes import _node_ids_to_range_string
+
     try:
         nodes_props = await service.get_experiment_nodes(
             id, current_user.login or "", False
         )
-        site_archi: dict[str, dict[str, list[int]]] = {}
+        # Group node ids by site then archi, then encode each group as a compact
+        # range string, e.g. {"grenoble": {"m3": "1-3+7"}} (matches Java output).
+        site_archi_ids: dict[str, dict[str, list[int]]] = {}
         for props in nodes_props:
             site = props.get("site", "")
             archi = (props.get("archi") or "").split(":")[0]
             node_id = int(props.get("uid") or 0)
-            site_archi.setdefault(site, {}).setdefault(archi, []).append(node_id)
-        return {"items": [site_archi]}
+            site_archi_ids.setdefault(site, {}).setdefault(archi, []).append(node_id)
+        items = [
+            {
+                site: {
+                    archi: _node_ids_to_range_string(sorted(ids))
+                    for archi, ids in archis.items()
+                }
+            }
+            for site, archis in site_archi_ids.items()
+        ]
+        return {"items": items}
     except Exception as exc:
         raise _err(exc)
 
