@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.clients.oar_client import OarClient
 from app.clients.postgres_client import close_pools
+from app.clients.rest_client import close_clients
 from app.core.config import get_settings
 from app.core.node_cache import get_node_cache, refresh_loop
 from app.routers import (
@@ -49,6 +50,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         with contextlib.suppress(asyncio.CancelledError):
             await task
         await close_pools()
+        await close_clients()
 
 
 app = FastAPI(

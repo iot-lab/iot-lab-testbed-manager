@@ -1,3 +1,5 @@
+import asyncio
+
 import httpx
 
 
@@ -5,35 +7,56 @@ class RestClientError(Exception):
     pass
 
 
+# Shared httpx client per event loop, reused across requests to avoid a new
+# connection (and TLS handshake) for every call. Keyed by loop id so it is
+# recreated when the loop changes (e.g. between tests).
+_clients: dict[int, httpx.AsyncClient] = {}
+
+
+def _get_client() -> httpx.AsyncClient:
+    loop_id = id(asyncio.get_running_loop())
+    client = _clients.get(loop_id)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient()
+        _clients[loop_id] = client
+    return client
+
+
+async def close_clients() -> None:
+    """Close every open shared client (called on application shutdown)."""
+    clients = list(_clients.values())
+    _clients.clear()
+    for client in clients:
+        await client.aclose()
+
+
 class RestClient:
     def __init__(self, base_url: str):
         self._base = base_url.rstrip("/")
 
     async def get(self, path: str, headers: dict | None = None) -> str:
-        async with httpx.AsyncClient() as client:
-            r = await client.get(f"{self._base}/{path}", headers=headers or {})
+        r = await _get_client().get(f"{self._base}/{path}", headers=headers or {})
         if r.status_code != 200:
             raise RestClientError(f"{r.reason_phrase}: {path}")
         return r.text
 
     async def post(self, path: str, json_body: str, headers: dict | None = None) -> str:
         h = {"Content-Type": "application/json", **(headers or {})}
-        async with httpx.AsyncClient() as client:
-            r = await client.post(f"{self._base}/{path}", content=json_body, headers=h)
+        r = await _get_client().post(
+            f"{self._base}/{path}", content=json_body, headers=h
+        )
         if r.status_code not in (200, 201):
             raise RestClientError(r.text)
         return r.text
 
     async def put(self, path: str) -> str:
-        async with httpx.AsyncClient() as client:
-            r = await client.put(f"{self._base}/{path}")
+        r = await _get_client().put(f"{self._base}/{path}")
         if r.status_code not in (200, 202):
             raise RestClientError(f"{r.reason_phrase}: {path}")
         return r.text
 
     async def delete(self, path: str, headers: dict | None = None) -> str:
-        async with httpx.AsyncClient() as client:
-            r = await client.delete(f"{self._base}/{path}", headers=headers or {})
+        r = await _get_client().delete(f"{self._base}/{path}", headers=headers or {})
         if r.status_code not in (200, 202):
             raise RestClientError(f"{r.reason_phrase}: {path}")
         return r.text
@@ -46,12 +69,11 @@ class RestClient:
     ) -> str:
         """POST multipart/form-data. files is [(name, content_bytes, mime_type)]."""
         httpx_files = [(name, (name, content, ctype)) for name, content, ctype in files]
-        async with httpx.AsyncClient() as client:
-            r = await client.post(
-                f"{self._base}/{path}",
-                files=httpx_files,
-                params=params or {},
-            )
+        r = await _get_client().post(
+            f"{self._base}/{path}",
+            files=httpx_files,
+            params=params or {},
+        )
         if r.status_code != 200:
             raise RestClientError(f"{r.reason_phrase}: {path}")
         return r.text

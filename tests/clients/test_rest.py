@@ -2,7 +2,29 @@
 
 import pytest
 
-from app.clients.rest_client import RestClient, RestClientError
+from app.clients.rest_client import (
+    RestClient,
+    RestClientError,
+    _get_client,
+    close_clients,
+)
+
+
+class TestSharedClient:
+    @pytest.mark.anyio
+    async def test_client_is_reused_within_loop(self):
+        first = _get_client()
+        second = _get_client()
+        assert first is second
+
+    @pytest.mark.anyio
+    async def test_close_clients_recreates_on_next_use(self):
+        first = _get_client()
+        await close_clients()
+        assert first.is_closed
+        second = _get_client()
+        assert second is not first
+        assert not second.is_closed
 
 
 class TestRestClient:
