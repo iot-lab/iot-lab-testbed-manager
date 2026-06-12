@@ -15,7 +15,7 @@ from app.core.deps import (
     get_statistics_service,
     get_users_service,
 )
-from app.core.security import get_admin_user, get_current_user
+from app.core.security import get_admin_user, get_current_user, is_optional_admin
 from app.main import app
 from app.schemas.oar import JobDetails, Resource
 from app.schemas.site import Sites
@@ -550,14 +550,21 @@ def test_oar_epilogue_missing_id(as_admin):
 # ─── users — missing coverage ──────────────────────────────────────────────────
 
 
-def test_create_user_user_gets_403(as_user):
-    r = as_user.post("/users", json={"login": "alice", "email": "a@b.com"})
-    assert r.status_code == 403
+def test_create_user_self_registration_public(client):
+    # Anonymous self-registration is allowed and creates an inactive account.
+    svc = MagicMock()
+    svc.create_user = AsyncMock(return_value=_USER)
+    app.dependency_overrides[is_optional_admin] = lambda: False
+    app.dependency_overrides[get_users_service] = lambda: svc
+    r = client.post("/users", json={"login": "alice", "email": "a@b.com"})
+    assert r.status_code == 200
+    assert svc.create_user.await_args.args[0].status == "inactive"
 
 
 def test_create_user_admin(as_admin):
     svc = MagicMock()
     svc.create_user = AsyncMock(return_value=_USER)
+    app.dependency_overrides[is_optional_admin] = lambda: True
     app.dependency_overrides[get_users_service] = lambda: svc
     r = as_admin.post(
         "/users",
@@ -570,6 +577,7 @@ def test_create_user_admin(as_admin):
         },
     )
     assert r.status_code == 200
+    assert svc.create_user.await_args.args[0].status == "active"
 
 
 def test_modify_user_user_gets_403(as_user):

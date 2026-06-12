@@ -6,6 +6,7 @@ from app.core.deps import get_ldap_client
 from app.schemas.user import User
 
 _basic = HTTPBasic()
+_basic_optional = HTTPBasic(auto_error=False)
 
 
 def get_current_user(
@@ -50,3 +51,26 @@ def get_admin_user(
             detail=str(exc),
         )
     return current_user
+
+
+def is_optional_admin(
+    credentials: HTTPBasicCredentials | None = Depends(_basic_optional),
+    ldap_client: LdapClient = Depends(get_ldap_client),
+) -> bool:
+    """Return True only for valid admin credentials; never raises.
+
+    Used by endpoints that allow anonymous access but behave differently for
+    admins (e.g. public self-registration creates inactive accounts, while an
+    admin creates active ones).
+    """
+    if credentials is None:
+        return False
+    login = credentials.username
+    if login != login.lower():
+        return False
+    try:
+        resolved = ldap_client.resolve_login(login)
+        ldap_client.bind_user(resolved, credentials.password)
+        return ldap_client.is_user_admin(resolved)
+    except LdapException:
+        return False

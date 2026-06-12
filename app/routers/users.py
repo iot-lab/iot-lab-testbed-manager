@@ -5,8 +5,8 @@ import logging
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 
 from app.core.deps import get_users_service
-from app.core.security import get_admin_user
-from app.schemas.user import SendEmailRequest, User
+from app.core.security import get_admin_user, is_optional_admin
+from app.schemas.user import SendEmailRequest, User, UserState
 from app.services.users_service import UsersService
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -88,13 +88,17 @@ async def reset_password(
 @router.post("")
 async def create_user(
     user: User,
-    mailing_list: bool = Query(default=False),
-    admin_user: User = Depends(get_admin_user),
+    mailing_list: bool = Query(default=True, alias="mailing-list"),
+    admin_email: bool = Query(default=True, alias="admin-mail"),
+    is_admin: bool = Depends(is_optional_admin),
     service: UsersService = Depends(get_users_service),
 ):
+    # An admin creates an active account directly; anyone else self-registers an
+    # inactive account that must be confirmed through the email-validation flow.
+    user.status = UserState.active.value if is_admin else UserState.inactive.value
     try:
         created = await service.create_user(
-            user, mailing_list=mailing_list, send_admin_email=True
+            user, mailing_list=mailing_list, send_admin_email=admin_email
         )
         return created.model_dump(exclude_none=True)
     except Exception as exc:

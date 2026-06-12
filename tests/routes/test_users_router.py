@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.core.deps import get_users_service
-from app.core.security import get_admin_user, get_current_user
+from app.core.security import get_admin_user, get_current_user, is_optional_admin
 from app.main import app
 from app.schemas.user import User
 
@@ -143,6 +143,26 @@ class TestCreateUser:
         app.dependency_overrides[get_users_service] = lambda: svc
         r = as_admin.post("/users", json={"login": "alice", "email": "a@b.com"})
         assert r.status_code == 500
+
+    def test_admin_creates_active_account(self, client):
+        svc = MagicMock()
+        svc.create_user = AsyncMock(return_value=User(login="alice", status="active"))
+        app.dependency_overrides[is_optional_admin] = lambda: True
+        app.dependency_overrides[get_users_service] = lambda: svc
+        r = client.post("/users", json={"login": "alice", "email": "a@b.com"})
+        assert r.status_code == 200
+        created = svc.create_user.await_args.args[0]
+        assert created.status == "active"
+
+    def test_anonymous_self_registers_inactive_account(self, client):
+        svc = MagicMock()
+        svc.create_user = AsyncMock(return_value=User(login="alice", status="inactive"))
+        app.dependency_overrides[is_optional_admin] = lambda: False
+        app.dependency_overrides[get_users_service] = lambda: svc
+        r = client.post("/users", json={"login": "alice", "email": "a@b.com"})
+        assert r.status_code == 200
+        created = svc.create_user.await_args.args[0]
+        assert created.status == "inactive"
 
 
 class TestModifyUserAdmin:
