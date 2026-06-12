@@ -3,13 +3,16 @@
 import json
 import logging
 import shutil
-import tempfile
 from pathlib import Path
 
 from app.core.config import Settings
 from app.schemas.common import ResourceType
 from app.schemas.firmware import Firmware
-from app.utils.firmware import decode_base64_if_needed, detect_format
+from app.utils.firmware import (
+    decode_base64_bytes,
+    decode_base64_if_needed,
+    detect_format_bytes,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -66,14 +69,8 @@ class FirmwareService:
         return _predefined_fw_dir(self._settings)
 
     def detect_format(self, content: bytes) -> str:
-        tmp = Path(tempfile.mktemp())
-        try:
-            tmp.write_bytes(content)
-            decode_base64_if_needed(tmp)
-            fmt = detect_format(tmp)
-        finally:
-            tmp.unlink(missing_ok=True)
-        return fmt.value.lower()
+        decoded = decode_base64_bytes(content)
+        return detect_format_bytes(decoded).value.lower()
 
     def get_firmware(self, user_login: str, fw_name: str) -> Firmware:
         for fw_dir in (self._user_dir(user_login), self._predefined_dir()):

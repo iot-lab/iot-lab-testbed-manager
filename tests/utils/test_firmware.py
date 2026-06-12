@@ -1,6 +1,42 @@
 """Tests for firmware utility functions: detect_format and decode_base64_if_needed."""
 
-from app.utils.firmware import FirmwareFormat, decode_base64_if_needed, detect_format
+from app.utils.firmware import (
+    FirmwareFormat,
+    decode_base64_bytes,
+    decode_base64_if_needed,
+    detect_format,
+    detect_format_bytes,
+)
+
+
+class TestDetectFormatBytes:
+    def test_elf(self):
+        assert detect_format_bytes(b"\x7fELF" + b"\x00" * 8) == FirmwareFormat.ELF
+
+    def test_hex(self):
+        assert detect_format_bytes(b":1000\n") == FirmwareFormat.HEX
+
+    def test_bin(self):
+        assert detect_format_bytes(b"\x00\x01\x02\x03") == FirmwareFormat.BIN
+
+    def test_empty_is_unknown(self):
+        assert detect_format_bytes(b"") == FirmwareFormat.UNKNOWN
+
+
+class TestDecodeBase64Bytes:
+    def test_elf_returned_unchanged(self):
+        content = b"\x7fELF" + b"\x00" * 8
+        assert decode_base64_bytes(content) is content
+
+    def test_base64_decoded(self):
+        import base64
+
+        original = b"\x7fELF" + b"\x00" * 8
+        assert decode_base64_bytes(base64.b64encode(original)) == original
+
+    def test_invalid_base64_returned_unchanged(self):
+        bad = b"not!!valid==base64@@"
+        assert decode_base64_bytes(bad) is bad
 
 
 class TestDetectFormat:
