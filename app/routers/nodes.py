@@ -1,0 +1,69 @@
+"""Nodes router — list resources and update properties."""
+
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, status
+
+from app.core.deps import get_experiments_service, get_nodes_service
+from app.core.security import get_admin_user, get_current_user
+from app.schemas.user import User
+from app.services.experiments_service import ExperimentsService
+from app.services.nodes_service import NodesService
+
+router = APIRouter(prefix="/nodes", tags=["nodes"])
+logger = logging.getLogger(__name__)
+
+
+def _err(exc: Exception) -> HTTPException:
+    if isinstance(exc, PermissionError):
+        return HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc))
+    if isinstance(exc, ValueError):
+        return HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    if isinstance(exc, FileNotFoundError):
+        return HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
+    return HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))
+
+
+@router.get("")
+async def get_nodes(
+    site: str = "all",
+    archi: str = "all",
+    state: str = "alive",
+    current_user: User = Depends(get_current_user),
+    service: ExperimentsService = Depends(get_experiments_service),
+):
+    try:
+        resources = await service.get_nodes(
+            current_user.login or "", site, archi, state
+        )
+        return {"items": [r.model_dump(exclude_none=True) for r in resources]}
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.get("/ids")
+async def get_nodes_ids(
+    site: str = "all",
+    archi: str = "all",
+    state: str = "alive",
+    current_user: User = Depends(get_current_user),
+    service: ExperimentsService = Depends(get_experiments_service),
+):
+    try:
+        result = await service.get_nodes_id(
+            current_user.login or "", site, archi, state
+        )
+        return result.model_dump(exclude_none=True)
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.put("")
+async def update_nodes_properties(
+    admin_user: User = Depends(get_admin_user),
+    service: NodesService = Depends(get_nodes_service),
+):
+    try:
+        await service.send_update_nodes_properties()
+    except Exception as exc:
+        raise _err(exc)

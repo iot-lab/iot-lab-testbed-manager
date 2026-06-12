@@ -1,0 +1,59 @@
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict
+
+from app.schemas.common import ArchiRadio
+
+
+class PropertyName(StrEnum):
+    archi = "archi"
+    mobile = "mobile"
+    network_address = "network_address"
+    site = "site"
+    state = "state"
+    mobility_type = "mobility_type"
+    uid = "uid"
+    x = "x"
+    y = "y"
+    z = "z"
+    production = "production"
+    camera = "camera"
+    power_control = "power_control"
+    power_consumption = "power_consumption"
+    radio_sniffing = "radio_sniffing"
+
+
+class AliasProperties(BaseModel):
+    archi: ArchiRadio | None = None
+    site: str | None = None
+    mobile: bool | None = None
+
+
+class AliasNodes(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    alias: str | None = None
+    nbnodes: int | None = None
+    properties: AliasProperties | None = None
+
+    def get_alias_properties(self) -> dict[str, str]:
+        if not self.properties:
+            return {}
+        return {
+            PropertyName.site: self.properties.site or "",
+            PropertyName.archi: self.properties.archi or "",
+            PropertyName.mobile: "1" if self.properties.mobile else "0",
+        }
+
+    def get_nodes_string(self, clustersize: int | None = None) -> str:
+        parts = []
+        if self.properties:
+            parts.append(f"site='{self.properties.site}'")
+            parts.append(f"archi='{self.properties.archi}'")
+            mobile = "1" if self.properties.mobile else "0"
+            parts.append(f"mobile='{mobile}'")
+        resource = "{" + " AND ".join(parts) + "}"
+        if clustersize is not None:
+            resource += f"/cluster_{clustersize}=1"
+        resource += f"/nodes={self.nbnodes}"
+        return resource

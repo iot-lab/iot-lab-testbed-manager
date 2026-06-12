@@ -1,0 +1,87 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "iot-lab-testbed-manager"
+version = "2.0.0"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "ldap3>=2.9.1",
+    "passlib>=1.7.4",
+    "httpx>=0.28.0",
+    "asyncpg>=0.30.0",
+    "python-multipart>=0.0.19",
+    "aiosmtplib>=3.0.0",
+    "jinja2>=3.1.0",
+]
+
+[tool.pytest.ini_options]
+addopts = """
+-vv -s
+--color=yes
+--doctest-modules
+--cov=. --cov-report=term --cov-report=term-missing --cov-report=xml
+"""
+asyncio_mode = "auto"
+testpaths = ["tests"]
+filterwarnings = [
+    "ignore::DeprecationWarning:ldap3",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.hatch.envs.hatch-test]
+dependencies = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.24.0",
+    "pytest-cov",
+    "anyio[trio]>=4.0.0",
+    "httpx>=0.28.0",
+    "respx>=0.21.0",
+    "coverage>=7.0.0",
+]
+
+[tool.hatch.envs.hatch-test.scripts]
+run = "pytest{env:HATCH_TEST_ARGS:} {args}"
+run-cov = "coverage run -m pytest{env:HATCH_TEST_ARGS:} {args}"
+cov-combine = "coverage combine"
+cov-report = "coverage report -m"
+
+[tool.hatch.envs.hatch-static-analysis]
+config-path = "none"
+dependencies = ["ruff>=0.11.0"]
+
+[tool.hatch.envs.hatch-static-analysis.scripts]
+format-check = ["ruff format --check {args:.}", "ruff check --select I {args:.}"]
+format-fix = ["ruff format {args:.}", "ruff check --select I --fix {args:.}"]
+lint-check = ["ruff check {args:.}"]
+lint-fix = ["ruff check --fix {args:.}"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings (includes W291/W293 trailing whitespace)
+    "F",   # pyflakes
+    "I",   # isort
+    "UP",  # pyupgrade
+]
+
+[tool.ruff.lint.per-file-ignores]
+"app/clients/oar_client.py" = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]

@@ -1,0 +1,67 @@
+"""FastAPI dependency factories for services and clients."""
+
+from fastapi import Depends
+
+from app.clients.ldap_client import LdapClient
+from app.clients.oar_client import OarClient
+from app.core.config import Settings, get_settings
+from app.services.experiment_service import ExperimentService
+from app.services.experiments_service import ExperimentsService
+from app.services.firmware_service import FirmwareService
+from app.services.nodes_service import NodesService
+from app.services.profiles_service import ProfilesService
+from app.services.statistics_service import StatisticsService
+from app.services.users_service import UsersService
+
+
+def get_ldap_client(settings: Settings = Depends(get_settings)) -> LdapClient:
+    return LdapClient(settings)
+
+
+def get_oar_client(settings: Settings = Depends(get_settings)) -> OarClient:
+    return OarClient(settings)
+
+
+def get_experiments_service(
+    oar_client: OarClient = Depends(get_oar_client),
+) -> ExperimentsService:
+    return ExperimentsService(oar_client)
+
+
+def get_experiment_service(
+    oar_client: OarClient = Depends(get_oar_client),
+    settings: Settings = Depends(get_settings),
+) -> ExperimentService:
+    return ExperimentService(oar_client, settings)
+
+
+def get_firmware_service(
+    settings: Settings = Depends(get_settings),
+) -> FirmwareService:
+    return FirmwareService(settings)
+
+
+def get_nodes_service(
+    oar_client: OarClient = Depends(get_oar_client),
+    settings: Settings = Depends(get_settings),
+) -> NodesService:
+    return NodesService(oar_client, settings)
+
+
+def get_profiles_service(
+    settings: Settings = Depends(get_settings),
+) -> ProfilesService:
+    return ProfilesService(settings)
+
+
+def get_statistics_service(
+    settings: Settings = Depends(get_settings),
+) -> StatisticsService:
+    return StatisticsService(settings)
+
+
+def get_users_service(
+    ldap_client: LdapClient = Depends(get_ldap_client),
+    settings: Settings = Depends(get_settings),
+) -> UsersService:
+    return UsersService(ldap_client, settings)

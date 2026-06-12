@@ -1,0 +1,670 @@
+"""Coverage tests for experiments router — error branches, multipart parsing, node commands."""
+
+import json
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from app.core.deps import get_experiment_service, get_experiments_service, get_nodes_service
+from app.core.security import get_admin_user, get_current_user
+from app.main import app
+from app.schemas.user import User
+
+_USER = User(login="alice", email="a@b.com", status="active")
+_ADMIN = User(login="admin", email="admin@b.com", status="active")
+
+
+@pytest.fixture(autouse=True)
+def clear_overrides():
+    yield
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def client():
+    return TestClient(app, raise_server_exceptions=False)
+
+
+@pytest.fixture
+def as_user(client):
+    app.dependency_overrides[get_current_user] = lambda: _USER
+    app.dependency_overrides[get_admin_user] = lambda: (_ for _ in ()).throw(
+        HTTPException(403, "Admin role required")
+    )
+    return client
+
+
+@pytest.fixture
+def as_admin(client):
+    app.dependency_overrides[get_current_user] = lambda: _ADMIN
+    app.dependency_overrides[get_admin_user] = lambda: _ADMIN
+    return client
+
+
+# ─── _err helper branches ────────────────────────────────────────────────────
+
+
+class TestErrHelper:
+    """Tests verifying _err maps exception types to HTTP status codes."""
+
+    def test_permission_error_yields_403(self, as_user):
+        svc = AsyncMock()
+        svc.get_experiment.side_effect = PermissionError("not yours")
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.get("/experiments/42")
+        assert r.status_code == 403
+
+    def test_value_error_yields_400(self, as_user):
+        svc = AsyncMock()
+        svc.get_experiment.side_effect = ValueError("bad id")
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.get("/experiments/42")
+        assert r.status_code == 400
+
+    def test_file_not_found_yields_404(self, as_user):
+        svc = AsyncMock()
+        svc.get_experiment.side_effect = FileNotFoundError("not found")
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.get("/experiments/42")
+        assert r.status_code == 404
+
+    def test_runtime_error_yields_500(self, as_user):
+        svc = AsyncMock()
+        svc.get_experiment.side_effect = RuntimeError("unexpected")
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.get("/experiments/42")
+        assert r.status_code == 500
+
+
+# ─── list endpoints ──────────────────────────────────────────────────────────
+
+
+class TestGetRunningExperiments:
+    def test_500_on_exception(self, client):
+        svc = AsyncMock()
+        svc.get_running_experiments.side_effect = RuntimeError("oar error")
+        app.dependency_overrides[get_experiments_service] = lambda: svc
+        r = client.get("/experiments/running")
+        assert r.status_code == 500
+
+
+class TestGetExperiments:
+    def test_500_on_exception(self, as_user):
+        svc = AsyncMock()
+        svc.get_user_experiments.side_effect = RuntimeError("oar error")
+        app.dependency_overrides[get_experiments_service] = lambda: svc
+        r = as_user.get("/experiments")
+        assert r.status_code == 500
+
+
+class TestGetExperimentsTotal:
+    def test_500_on_exception(self, as_user):
+        svc = AsyncMock()
+        svc.get_experiments_total_user.side_effect = RuntimeError("oar error")
+        app.dependency_overrides[get_experiments_service] = lambda: svc
+        r = as_user.get("/experiments/total")
+        assert r.status_code == 500
+
+
+class TestGetAllExperiments:
+    def test_500_on_exception(self, as_admin):
+        svc = AsyncMock()
+        svc.get_experiments.side_effect = RuntimeError("oar error")
+        app.dependency_overrides[get_experiments_service] = lambda: svc
+        r = as_admin.get("/experiments/all")
+        assert r.status_code == 500
+
+
+class TestGetUserExperiments:
+    def test_500_on_exception(self, as_admin):
+        svc = AsyncMock()
+        svc.get_user_experiments.side_effect = RuntimeError("oar error")
+        app.dependency_overrides[get_experiments_service] = lambda: svc
+        r = as_admin.get("/experiments/users/alice")
+        assert r.status_code == 500
+
+
+class TestGetExperimentsAllTotal:
+    def test_500_on_exception(self, as_admin):
+        svc = AsyncMock()
+        svc.get_experiments_total.side_effect = RuntimeError("oar error")
+        app.dependency_overrides[get_experiments_service] = lambda: svc
+        r = as_admin.get("/experiments/total/all")
+        assert r.status_code == 500
+
+
+class TestGetExperimentsUserTotal:
+    def test_500_on_exception(self, as_admin):
+        svc = AsyncMock()
+        svc.get_experiments_total_user.side_effect = RuntimeError("oar error")
+        app.dependency_overrides[get_experiments_service] = lambda: svc
+        r = as_admin.get("/experiments/total/users/alice")
+        assert r.status_code == 500
+
+
+# ─── single experiment endpoints ─────────────────────────────────────────────
+
+
+class TestGetExperimentWstoken:
+    def test_success(self, as_user):
+        svc = AsyncMock()
+        svc.get_experiment_wstoken.return_value = {"token": "abc"}
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.get("/experiments/42/token")
+        assert r.status_code == 200
+
+    def test_500_on_exception(self, as_user):
+        svc = AsyncMock()
+        svc.get_experiment_wstoken.side_effect = RuntimeError("error")
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.get("/experiments/42/token")
+        assert r.status_code == 500
+
+
+class TestGetExperimentArchive:
+    def test_returns_file(self, as_user, tmp_path):
+        archive = tmp_path / "exp_42.tar.gz"
+        archive.write_bytes(b"fake archive")
+        svc = AsyncMock()
+        svc.get_experiment_archive.return_value = archive
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.get("/experiments/42/data")
+        assert r.status_code == 200
+
+    def test_404_on_not_found(self, as_user):
+        svc = AsyncMock()
+        svc.get_experiment_archive.side_effect = FileNotFoundError("missing")
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.get("/experiments/42/data")
+        assert r.status_code == 404
+
+
+class TestGetExperimentDeployment:
+    def test_success(self, as_user):
+        svc = AsyncMock()
+        svc.get_experiment_deployment.return_value = {"grenoble": {"m3-1": "OK"}}
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.get("/experiments/42/deployment")
+        assert r.status_code == 200
+
+    def test_500_on_exception(self, as_user):
+        svc = AsyncMock()
+        svc.get_experiment_deployment.side_effect = RuntimeError("error")
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.get("/experiments/42/deployment")
+        assert r.status_code == 500
+
+
+class TestGetExperimentNodesIds:
+    def test_success(self, as_user):
+        svc = AsyncMock()
+        svc.get_experiment_nodes.return_value = [
+            {"site": "grenoble", "archi": "m3:at86rf231", "uid": "1"}
+        ]
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.get("/experiments/42/nodes_ids")
+        assert r.status_code == 200
+        data = r.json()
+        assert "items" in data
+        assert data["items"][0]["grenoble"]["m3"][0] == 1
+
+    def test_500_on_exception(self, as_user):
+        svc = AsyncMock()
+        svc.get_experiment_nodes.side_effect = RuntimeError("error")
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.get("/experiments/42/nodes_ids")
+        assert r.status_code == 500
+
+
+class TestGetExperimentNodes:
+    def test_500_on_exception(self, as_user):
+        svc = AsyncMock()
+        svc.get_experiment_nodes.side_effect = RuntimeError("error")
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.get("/experiments/42/nodes")
+        assert r.status_code == 500
+
+
+# ─── submit experiment ────────────────────────────────────────────────────────
+
+
+def _make_submit_multipart(exp_dict: dict, extra_files: dict | None = None):
+    exp_json = json.dumps(exp_dict).encode()
+    files = {"experiment.json": ("experiment.json", exp_json, "application/json")}
+    if extra_files:
+        for name, content in extra_files.items():
+            files[name] = (name, content, "application/octet-stream")
+    return files
+
+
+class TestSubmitExperiment:
+    _exp = {
+        "name": "test",
+        "duration": 60,
+        "nodes": [],
+        "firmwareassociations": [],
+    }
+
+    def test_success(self, as_user):
+        svc = AsyncMock()
+        svc.submit_experiment.return_value = {"id": 123}
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.post("/experiments", files=_make_submit_multipart(self._exp))
+        assert r.status_code == 200
+        assert r.json()["id"] == 123
+
+    def test_missing_experiment_json_returns_400(self, as_user):
+        svc = AsyncMock()
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.post(
+            "/experiments",
+            files={"firmware.elf": ("firmware.elf", b"\x7fELF", "application/octet-stream")},
+        )
+        assert r.status_code == 400
+
+    def test_500_on_exception(self, as_user):
+        svc = AsyncMock()
+        svc.submit_experiment.side_effect = RuntimeError("oar error")
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.post("/experiments", files=_make_submit_multipart(self._exp))
+        assert r.status_code == 500
+
+    def test_script_files_separated(self, as_user):
+        """Scripts named in siteassociations.script are routed to script_files."""
+        exp = {
+            "name": "test",
+            "duration": 60,
+            "siteassociations": {"script": [{"scriptname": "start.sh"}]},
+        }
+        captured = []
+
+        async def fake_submit(exp_json, fw_files, script_files, user):
+            captured.append((fw_files, script_files))
+            return {"id": 1}
+
+        svc = AsyncMock()
+        svc.submit_experiment.side_effect = fake_submit
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        files = _make_submit_multipart(exp, {"fw.elf": b"\x7fELF", "start.sh": b"#!/bin/sh"})
+        r = as_user.post("/experiments", files=files)
+        assert r.status_code == 200
+        fw_files, script_files = captured[0]
+        assert "fw.elf" in fw_files
+        assert "start.sh" in script_files
+
+    def test_scriptconfig_files_separated(self, as_user):
+        """Scripts in siteassociations.scriptconfig are also routed to script_files."""
+        exp = {
+            "name": "test",
+            "duration": 60,
+            "siteassociations": {"scriptconfig": [{"scriptconfigname": "config.json"}]},
+        }
+        captured = []
+
+        async def fake_submit(exp_json, fw_files, script_files, user):
+            captured.append((fw_files, script_files))
+            return {"id": 1}
+
+        svc = AsyncMock()
+        svc.submit_experiment.side_effect = fake_submit
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        files = _make_submit_multipart(exp, {"config.json": b"{}"})
+        r = as_user.post("/experiments", files=files)
+        assert r.status_code == 200
+        _, script_files = captured[0]
+        assert "config.json" in script_files
+
+    def test_invalid_exp_json_still_submits(self, as_user):
+        """If experiment JSON is not valid JSON, script names set stays empty — no crash."""
+        svc = AsyncMock()
+        svc.submit_experiment.return_value = {"id": 1}
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.post(
+            "/experiments",
+            files={"experiment.json": ("experiment.json", b"not-json", "application/json")},
+        )
+        assert r.status_code == 200
+
+
+class TestSubmitExperimentAsUser:
+    def test_success_as_admin(self, as_admin):
+        svc = AsyncMock()
+        svc.submit_experiment.return_value = {"id": 456}
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        exp = {"name": "test", "duration": 60}
+        r = as_admin.post(
+            "/experiments/alice",
+            files={"experiment.json": ("experiment.json", json.dumps(exp).encode(), "application/json")},
+        )
+        assert r.status_code == 200
+
+    def test_missing_exp_json_returns_400(self, as_admin):
+        svc = AsyncMock()
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_admin.post(
+            "/experiments/alice",
+            files={"fw.elf": ("fw.elf", b"\x7fELF", "application/octet-stream")},
+        )
+        assert r.status_code == 400
+
+    def test_500_on_exception(self, as_admin):
+        svc = AsyncMock()
+        svc.submit_experiment.side_effect = RuntimeError("oar error")
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        exp = {"name": "test", "duration": 60}
+        r = as_admin.post(
+            "/experiments/alice",
+            files={"experiment.json": ("experiment.json", json.dumps(exp).encode(), "application/json")},
+        )
+        assert r.status_code == 500
+
+
+# ─── stop / reload ────────────────────────────────────────────────────────────
+
+
+class TestStopExperiment:
+    def test_500_on_exception(self, as_user):
+        svc = AsyncMock()
+        svc.stop_experiment.side_effect = RuntimeError("oar error")
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.delete("/experiments/42")
+        assert r.status_code == 500
+
+
+class TestReloadExperiment:
+    def test_success(self, as_user):
+        svc = AsyncMock()
+        svc.reload_experiment.return_value = {"id": 42}
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.post("/experiments/42/reload", json={})
+        assert r.status_code == 200
+
+    def test_500_on_exception(self, as_user):
+        svc = AsyncMock()
+        svc.reload_experiment.side_effect = RuntimeError("oar error")
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.post("/experiments/42/reload", json={})
+        assert r.status_code == 500
+
+
+# ─── scripts ─────────────────────────────────────────────────────────────────
+
+
+class TestParseMultipartNonFileField:
+    """experiments.py:42 — the else branch when a form field has no read() method."""
+
+    def test_plain_form_field_encoded_as_bytes(self, as_user):
+        svc = AsyncMock()
+        svc.run_experiment_scripts.return_value = {"grenoble": "ok"}
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.post(
+            "/experiments/42/scripts/run",
+            data={"siteassoc.json": '{"grenoble":[]}'},
+        )
+        assert r.status_code == 200
+
+
+class TestRunExperimentScripts:
+    def test_success(self, as_user):
+        svc = AsyncMock()
+        svc.run_experiment_scripts.return_value = {"grenoble": "ok"}
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.post(
+            "/experiments/42/scripts/run",
+            files={
+                "siteassoc.json": ("siteassoc.json", b'{"grenoble":[]}', "application/json"),
+                "start.sh": ("start.sh", b"#!/bin/sh", "application/octet-stream"),
+            },
+        )
+        assert r.status_code == 200
+
+    def test_missing_siteassoc_returns_400(self, as_user):
+        svc = AsyncMock()
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.post(
+            "/experiments/42/scripts/run",
+            files={"start.sh": ("start.sh", b"#!/bin/sh", "application/octet-stream")},
+        )
+        assert r.status_code == 400
+
+    def test_500_on_exception(self, as_user):
+        svc = AsyncMock()
+        svc.run_experiment_scripts.side_effect = RuntimeError("error")
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.post(
+            "/experiments/42/scripts/run",
+            files={"siteassoc.json": ("siteassoc.json", b"{}", "application/json")},
+        )
+        assert r.status_code == 500
+
+
+class TestKillExperimentScripts:
+    def test_success(self, as_user):
+        svc = AsyncMock()
+        svc.kill_experiment_scripts.return_value = {"grenoble": "ok"}
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.post("/experiments/42/scripts/kill", json={"sites": ["grenoble"]})
+        assert r.status_code == 200
+
+    def test_500_on_exception(self, as_user):
+        svc = AsyncMock()
+        svc.kill_experiment_scripts.side_effect = RuntimeError("error")
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.post("/experiments/42/scripts/kill", json={})
+        assert r.status_code == 500
+
+
+class TestGetExperimentScriptsStatus:
+    def test_success(self, as_user):
+        svc = AsyncMock()
+        svc.get_experiment_scripts_status.return_value = {"grenoble": "running"}
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.post("/experiments/42/scripts/status", json={})
+        assert r.status_code == 200
+
+    def test_500_on_exception(self, as_user):
+        svc = AsyncMock()
+        svc.get_experiment_scripts_status.side_effect = RuntimeError("error")
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.post("/experiments/42/scripts/status", json={})
+        assert r.status_code == 500
+
+
+# ─── node commands ────────────────────────────────────────────────────────────
+
+
+class TestSendCmdNodes:
+    def test_success(self, as_user):
+        svc = AsyncMock()
+        svc.send_cmd_nodes.return_value = {"m3-1.grenoble": "OK"}
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post("/experiments/42/nodes/start", json={"nodes": []})
+        assert r.status_code == 200
+
+    def test_500_on_exception(self, as_user):
+        svc = AsyncMock()
+        svc.send_cmd_nodes.side_effect = RuntimeError("dispatch error")
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post("/experiments/42/nodes/start", json={})
+        assert r.status_code == 500
+
+
+class TestSendCmdUpdateNodes:
+    def test_success(self, as_user):
+        svc = AsyncMock()
+        svc.send_cmd_update_nodes.return_value = {"m3-1.grenoble": "OK"}
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post(
+            "/experiments/42/nodes/flash",
+            files={
+                "nodes.json": ("nodes.json", b'["m3-1.grenoble.iot-lab.info"]', "application/json"),
+                "fw.elf": ("fw.elf", b"\x7fELF" + b"\x00" * 50, "application/octet-stream"),
+            },
+        )
+        assert r.status_code == 200
+
+    def test_missing_firmware_returns_400(self, as_user):
+        svc = AsyncMock()
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post(
+            "/experiments/42/nodes/flash",
+            files={"nodes.json": ("nodes.json", b"[]", "application/json")},
+        )
+        assert r.status_code == 400
+
+    def test_no_nodes_json_uses_empty_list(self, as_user):
+        svc = AsyncMock()
+        svc.send_cmd_update_nodes.return_value = {}
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post(
+            "/experiments/42/nodes/flash",
+            files={"fw.elf": ("fw.elf", b"\x7fELF" + b"\x00" * 50, "application/octet-stream")},
+        )
+        assert r.status_code == 200
+        args = svc.send_cmd_update_nodes.call_args
+        assert args[0][3] == []
+
+    def test_500_on_exception(self, as_user):
+        svc = AsyncMock()
+        svc.send_cmd_update_nodes.side_effect = RuntimeError("dispatch error")
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post(
+            "/experiments/42/nodes/flash",
+            files={"fw.elf": ("fw.elf", b"\x7fELF" + b"\x00" * 50, "application/octet-stream")},
+        )
+        assert r.status_code == 500
+
+
+class TestSendCmdUpdateNodesBinary:
+    def _flash_json(self):
+        return json.dumps({
+            "binary": "fw.elf",
+            "offset": 0,
+            "length": 50,
+            "period": 8,
+            "mode": "JTAG",
+        }).encode()
+
+    def test_success(self, as_user):
+        svc = AsyncMock()
+        svc.send_cmd_update_binary_nodes.return_value = {"m3-1.grenoble": "OK"}
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post(
+            "/experiments/42/nodes/flash/binary",
+            files={
+                "flashbinaryfirmware.json": ("flashbinaryfirmware.json", self._flash_json(), "application/json"),
+                "fw.elf": ("fw.elf", b"\x7fELF" + b"\x00" * 50, "application/octet-stream"),
+            },
+        )
+        assert r.status_code == 200
+
+    def test_missing_json_returns_400(self, as_user):
+        svc = AsyncMock()
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post(
+            "/experiments/42/nodes/flash/binary",
+            files={"fw.elf": ("fw.elf", b"\x7fELF", "application/octet-stream")},
+        )
+        assert r.status_code == 400
+
+    def test_missing_firmware_returns_400(self, as_user):
+        svc = AsyncMock()
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post(
+            "/experiments/42/nodes/flash/binary",
+            files={"flashbinaryfirmware.json": ("flashbinaryfirmware.json", self._flash_json(), "application/json")},
+        )
+        assert r.status_code == 400
+
+    def test_500_on_exception(self, as_user):
+        svc = AsyncMock()
+        svc.send_cmd_update_binary_nodes.side_effect = RuntimeError("dispatch error")
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post(
+            "/experiments/42/nodes/flash/binary",
+            files={
+                "flashbinaryfirmware.json": ("flashbinaryfirmware.json", self._flash_json(), "application/json"),
+                "fw.elf": ("fw.elf", b"\x7fELF" + b"\x00" * 50, "application/octet-stream"),
+            },
+        )
+        assert r.status_code == 500
+
+
+class TestSendFirmwareUpdateNodes:
+    def test_success(self, as_user):
+        svc = AsyncMock()
+        svc.send_firmware_update_nodes.return_value = {"m3-1.grenoble": "OK"}
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post("/experiments/42/nodes/flash/myfw", json={"nodes": []})
+        assert r.status_code == 200
+
+    def test_500_on_exception(self, as_user):
+        svc = AsyncMock()
+        svc.send_firmware_update_nodes.side_effect = RuntimeError("dispatch error")
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post("/experiments/42/nodes/flash/myfw", json={})
+        assert r.status_code == 500
+
+
+class TestSendCmdProfileNodes:
+    def test_success(self, as_user):
+        svc = AsyncMock()
+        svc.send_cmd_profile_nodes.return_value = {"m3-1.grenoble": "OK"}
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post("/experiments/42/nodes/monitoring/myprofile", json={"nodes": []})
+        assert r.status_code == 200
+
+    def test_500_on_exception(self, as_user):
+        svc = AsyncMock()
+        svc.send_cmd_profile_nodes.side_effect = RuntimeError("dispatch error")
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post("/experiments/42/nodes/monitoring/myprofile", json={})
+        assert r.status_code == 500
+
+
+class TestSendLoadProfileNodes:
+    def test_success(self, as_user):
+        svc = AsyncMock()
+        svc.send_load_profile_nodes.return_value = {"m3-1.grenoble": "OK"}
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post(
+            "/experiments/42/nodes/monitoring",
+            files={
+                "nodes.json": ("nodes.json", b"[]", "application/json"),
+                "profile.json": ("profile.json", b'{"profilename":"p","nodearch":"m3"}', "application/json"),
+            },
+        )
+        assert r.status_code == 200
+
+    def test_missing_profile_returns_400(self, as_user):
+        svc = AsyncMock()
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post(
+            "/experiments/42/nodes/monitoring",
+            files={"nodes.json": ("nodes.json", b"[]", "application/json")},
+        )
+        assert r.status_code == 400
+
+    def test_no_nodes_json_uses_empty_list(self, as_user):
+        svc = AsyncMock()
+        svc.send_load_profile_nodes.return_value = {}
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post(
+            "/experiments/42/nodes/monitoring",
+            files={"profile.json": ("profile.json", b'{"profilename":"p","nodearch":"m3"}', "application/json")},
+        )
+        assert r.status_code == 200
+        args = svc.send_load_profile_nodes.call_args
+        assert args[0][3] == []
+
+    def test_500_on_exception(self, as_user):
+        svc = AsyncMock()
+        svc.send_load_profile_nodes.side_effect = RuntimeError("dispatch error")
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post(
+            "/experiments/42/nodes/monitoring",
+            files={"profile.json": ("profile.json", b"{}", "application/json")},
+        )
+        assert r.status_code == 500

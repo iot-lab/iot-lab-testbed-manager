@@ -1,0 +1,67 @@
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # Server
+    api_port: int = 8081
+    api_prefix: str = "/api"
+
+    # LDAP
+    ldap_host: str
+    ldap_people_dn: str
+    ldap_group_dn: str
+    ldap_user_web_dn: str
+    ldap_user_web_password: str
+    ldap_user_uid_number_min: int = 20000
+    ldap_user_gid_number: str
+    ldap_user_quota_nfs: str = ""
+    ldap_user_home_path: str
+    ldap_email_admin: str
+
+    # OAR scheduler
+    oar_api_url: str
+    oar_db_host: str
+    oar_db_name: str
+    oar_db_user: str
+    oar_db_password: str
+
+    # Filesystem paths
+    experiments_home_path: str
+    experiments_profiles_path: str
+    firmwares_path: str
+
+    # SMTP
+    smtp_host: str
+    smtp_port: int = 25
+    smtp_admin_email: str
+
+    # Web
+    web_api_url: str
+
+    # Site managers — comma-separated "site:url" pairs
+    # e.g. SITEMANAGER_URLS=grenoble:http://grenoble.iot-lab.info/api,paris:http://...
+    sitemanager_urls: str = ""
+
+    @property
+    def site_manager_map(self) -> dict[str, str]:
+        result: dict[str, str] = {}
+        for pair in self.sitemanager_urls.split(","):
+            pair = pair.strip()
+            if ":" in pair:
+                site, url = pair.split(":", 1)
+                result[site.strip()] = url.strip()
+        return result
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

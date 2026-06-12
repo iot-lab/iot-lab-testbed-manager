@@ -1,0 +1,519 @@
+"""Experiments router — submit, list, control, node commands, scripts."""
+
+import json
+import logging
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
+from fastapi.responses import FileResponse
+
+from app.core.deps import (
+    get_experiment_service,
+    get_experiments_service,
+    get_nodes_service,
+)
+from app.core.security import get_admin_user, get_current_user
+from app.schemas.user import User
+from app.services.experiment_service import ExperimentService
+from app.services.experiments_service import ExperimentsService
+from app.services.nodes_service import NodesService
+
+router = APIRouter(prefix="/experiments", tags=["experiments"])
+logger = logging.getLogger(__name__)
+
+
+def _err(exc: Exception) -> HTTPException:
+    if isinstance(exc, PermissionError):
+        return HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc))
+    if isinstance(exc, (ValueError, IndexError)):
+        return HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    if isinstance(exc, FileNotFoundError):
+        return HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
+    return HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))
+
+
+async def _parse_multipart(request: Request) -> dict[str, bytes]:
+    """Return field_name → raw bytes for all multipart/form parts."""
+    form = await request.form()
+    result: dict[str, bytes] = {}
+    for name, field in form.items():
+        if hasattr(field, "read"):
+            result[name] = await field.read()
+        else:
+            result[name] = str(field).encode()
+    return result
+
+
+# ─── list endpoints (static paths before /{id}) ───────────────────────────────
+
+
+@router.get("/running")
+async def get_running_experiments(
+    limit: str = "500",
+    offset: str = "0",
+    service: ExperimentsService = Depends(get_experiments_service),
+):
+    if int(limit) > 500:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, detail="Limit value is out of range"
+        )
+    try:
+        jobs = await service.get_running_experiments(limit, offset)
+        return {"items": [j.model_dump(exclude_none=True) for j in jobs]}
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.get("/total/all")
+async def get_experiments_all_total(
+    admin_user: User = Depends(get_admin_user),
+    service: ExperimentsService = Depends(get_experiments_service),
+):
+    try:
+        return await service.get_experiments_total()
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.get("/total/users/{user}")
+async def get_experiments_user_total(
+    user: str,
+    admin_user: User = Depends(get_admin_user),
+    service: ExperimentsService = Depends(get_experiments_service),
+):
+    try:
+        return await service.get_experiments_total_user(user)
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.get("/total")
+async def get_experiments_total(
+    current_user: User = Depends(get_current_user),
+    service: ExperimentsService = Depends(get_experiments_service),
+):
+    try:
+        return await service.get_experiments_total_user(current_user.login or "")
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.get("/all")
+async def get_all_experiments(
+    state: str = "Running,Terminated,Error,Waiting",
+    limit: str = "500",
+    offset: str = "0",
+    admin_user: User = Depends(get_admin_user),
+    service: ExperimentsService = Depends(get_experiments_service),
+):
+    if int(limit) > 500:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, detail="Limit value is out of range"
+        )
+    try:
+        jobs = await service.get_experiments(state, limit, offset, include_nodes=False)
+        return {"items": [j.model_dump(exclude_none=True) for j in jobs]}
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.get("/users/{user}")
+async def get_user_experiments(
+    user: str,
+    state: str = "Running,Terminated,Error,Waiting",
+    limit: str = "500",
+    offset: str = "0",
+    admin_user: User = Depends(get_admin_user),
+    service: ExperimentsService = Depends(get_experiments_service),
+):
+    try:
+        jobs = await service.get_user_experiments(user, state, limit, offset)
+        return {"items": [j.model_dump(exclude_none=True) for j in jobs]}
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.get("")
+async def get_experiments(
+    state: str = "Running,Terminated,Error,Waiting",
+    limit: str = "500",
+    offset: str = "0",
+    current_user: User = Depends(get_current_user),
+    service: ExperimentsService = Depends(get_experiments_service),
+):
+    try:
+        jobs = await service.get_user_experiments(
+            current_user.login or "", state, limit, offset
+        )
+        return {"items": [j.model_dump(exclude_none=True) for j in jobs]}
+    except Exception as exc:
+        raise _err(exc)
+
+
+# ─── single experiment ─────────────────────────────────────────────────────────
+
+
+@router.get("/{id}/token")
+async def get_experiment_wstoken(
+    id: int,
+    current_user: User = Depends(get_current_user),
+    service: ExperimentService = Depends(get_experiment_service),
+):
+    try:
+        return await service.get_experiment_wstoken(id, current_user.login or "", False)
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.get("/{id}/data")
+async def get_experiment_archive(
+    id: int,
+    current_user: User = Depends(get_current_user),
+    service: ExperimentService = Depends(get_experiment_service),
+):
+    try:
+        archive = await service.get_experiment_archive(id, current_user.login or "")
+        return FileResponse(
+            str(archive), media_type="application/gzip", filename=archive.name
+        )
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.get("/{id}/deployment")
+async def get_experiment_deployment(
+    id: int,
+    current_user: User = Depends(get_current_user),
+    service: ExperimentService = Depends(get_experiment_service),
+):
+    try:
+        return await service.get_experiment_deployment(
+            id, current_user.login or "", False
+        )
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.get("/{id}/nodes_ids")
+async def get_experiment_nodes_ids(
+    id: int,
+    current_user: User = Depends(get_current_user),
+    service: ExperimentService = Depends(get_experiment_service),
+):
+    try:
+        nodes_props = await service.get_experiment_nodes(
+            id, current_user.login or "", False
+        )
+        site_archi: dict[str, dict[str, list[int]]] = {}
+        for props in nodes_props:
+            site = props.get("site", "")
+            archi = (props.get("archi") or "").split(":")[0]
+            node_id = int(props.get("uid") or 0)
+            site_archi.setdefault(site, {}).setdefault(archi, []).append(node_id)
+        return {"items": [site_archi]}
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.get("/{id}/nodes")
+async def get_experiment_nodes(
+    id: int,
+    current_user: User = Depends(get_current_user),
+    service: ExperimentService = Depends(get_experiment_service),
+):
+    try:
+        nodes = await service.get_experiment_nodes(id, current_user.login or "", False)
+        return {"items": nodes}
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.get("/{id}")
+async def get_experiment(
+    id: int,
+    current_user: User = Depends(get_current_user),
+    service: ExperimentService = Depends(get_experiment_service),
+):
+    try:
+        return await service.get_experiment(id, current_user.login or "", False)
+    except Exception as exc:
+        raise _err(exc)
+
+
+# ─── submit / stop ─────────────────────────────────────────────────────────────
+
+
+async def _parse_exp_multipart(
+    request: Request,
+) -> tuple[bytes, dict[str, bytes], dict[str, bytes]]:
+    """Parse experiment submission multipart into (exp_json, fw_files, script_files)."""
+    parts = await _parse_multipart(request)
+    exp_json = parts.pop("experiment.json", None) or parts.pop("experiment", None)
+    if exp_json is None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, detail="Missing experiment.json"
+        )
+
+    script_names: set[str] = set()
+    try:
+        data = json.loads(exp_json)
+        sa = data.get("siteassociations") or {}
+        for s in sa.get("script") or []:
+            if s.get("scriptname"):
+                script_names.add(s["scriptname"])
+        for s in sa.get("scriptconfig") or []:
+            if s.get("scriptconfigname"):
+                script_names.add(s["scriptconfigname"])
+    except (json.JSONDecodeError, AttributeError):
+        pass
+
+    firmware_files: dict[str, bytes] = {}
+    script_files: dict[str, bytes] = {}
+    for name, content in parts.items():
+        if name in script_names:
+            script_files[name] = content
+        else:
+            firmware_files[name] = content
+    return exp_json, firmware_files, script_files
+
+
+@router.post("")
+async def submit_experiment(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    service: ExperimentService = Depends(get_experiment_service),
+):
+    try:
+        exp_json, fw_files, script_files = await _parse_exp_multipart(request)
+        return await service.submit_experiment(
+            exp_json, fw_files, script_files, current_user.login or ""
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.post("/{user}")
+async def submit_experiment_as_user(
+    user: str,
+    request: Request,
+    admin_user: User = Depends(get_admin_user),
+    service: ExperimentService = Depends(get_experiment_service),
+):
+    try:
+        exp_json, fw_files, script_files = await _parse_exp_multipart(request)
+        return await service.submit_experiment(exp_json, fw_files, script_files, user)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.delete("/{id}")
+async def stop_experiment(
+    id: int,
+    current_user: User = Depends(get_current_user),
+    service: ExperimentService = Depends(get_experiment_service),
+):
+    try:
+        return await service.stop_experiment(id, current_user.login or "", False)
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.post("/{id}/reload")
+async def reload_experiment(
+    id: int,
+    scheduled: dict = Body(default_factory=dict),
+    current_user: User = Depends(get_current_user),
+    service: ExperimentService = Depends(get_experiment_service),
+):
+    try:
+        return await service.reload_experiment(id, current_user.login or "", scheduled)
+    except Exception as exc:
+        raise _err(exc)
+
+
+# ─── scripts ───────────────────────────────────────────────────────────────────
+
+
+@router.post("/{id}/scripts/run")
+async def run_experiment_scripts(
+    id: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    service: ExperimentService = Depends(get_experiment_service),
+):
+    try:
+        parts = await _parse_multipart(request)
+        site_assoc_json = parts.pop("siteassoc.json", None)
+        if site_assoc_json is None:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, detail="Missing siteassoc.json"
+            )
+        return await service.run_experiment_scripts(
+            id, site_assoc_json, parts, current_user.login or ""
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.post("/{id}/scripts/kill")
+async def kill_experiment_scripts(
+    id: int,
+    body: dict = Body(default_factory=dict),
+    current_user: User = Depends(get_current_user),
+    service: ExperimentService = Depends(get_experiment_service),
+):
+    try:
+        return await service.kill_experiment_scripts(
+            id, body.get("sites", []), current_user.login or ""
+        )
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.post("/{id}/scripts/status")
+async def get_experiment_scripts_status(
+    id: int,
+    body: dict = Body(default_factory=dict),
+    current_user: User = Depends(get_current_user),
+    service: ExperimentService = Depends(get_experiment_service),
+):
+    try:
+        return await service.get_experiment_scripts_status(
+            id, body.get("sites", []), current_user.login or ""
+        )
+    except Exception as exc:
+        raise _err(exc)
+
+
+# ─── node commands — specific paths before /{cmd} catch-all ───────────────────
+
+
+@router.post("/{id}/nodes/flash/binary")
+async def send_cmd_update_nodes_binary(
+    id: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    service: NodesService = Depends(get_nodes_service),
+):
+    from app.schemas.experiment import FlashBinaryFirmware
+
+    try:
+        parts = await _parse_multipart(request)
+        flash_json = parts.pop("flashbinaryfirmware.json", None)
+        if flash_json is None or not parts:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                detail="Missing firmware or flash config",
+            )
+        fw_content = next(iter(parts.values()))
+        flash_fw = FlashBinaryFirmware.model_validate_json(flash_json)
+        return await service.send_cmd_update_binary_nodes(
+            id, current_user.login or "", fw_content, flash_fw
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.post("/{id}/nodes/flash/{name}")
+async def send_firmware_update_nodes(
+    id: int,
+    name: str,
+    body: dict = Body(default_factory=dict),
+    current_user: User = Depends(get_current_user),
+    service: NodesService = Depends(get_nodes_service),
+):
+    try:
+        return await service.send_firmware_update_nodes(
+            id, current_user.login or "", name, body.get("nodes", [])
+        )
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.post("/{id}/nodes/flash")
+async def send_cmd_update_nodes(
+    id: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    service: NodesService = Depends(get_nodes_service),
+):
+    try:
+        parts = await _parse_multipart(request)
+        nodes_json = parts.pop("nodes.json", None)
+        cmd_nodes = json.loads(nodes_json) if nodes_json else []
+        if not parts:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, detail="Missing firmware file"
+            )
+        fw_content = next(iter(parts.values()))
+        return await service.send_cmd_update_nodes(
+            id, current_user.login or "", fw_content, cmd_nodes
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.post("/{id}/nodes/monitoring/{name}")
+async def send_cmd_profile_nodes(
+    id: int,
+    name: str,
+    body: dict = Body(default_factory=dict),
+    current_user: User = Depends(get_current_user),
+    service: NodesService = Depends(get_nodes_service),
+):
+    try:
+        return await service.send_cmd_profile_nodes(
+            id, current_user.login or "", name, body.get("nodes", [])
+        )
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.post("/{id}/nodes/monitoring")
+async def send_load_profile_nodes(
+    id: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    service: NodesService = Depends(get_nodes_service),
+):
+    try:
+        parts = await _parse_multipart(request)
+        nodes_json = parts.pop("nodes.json", None)
+        cmd_nodes = json.loads(nodes_json) if nodes_json else []
+        if not parts:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, detail="Missing profile file"
+            )
+        profile_json = next(iter(parts.values()))
+        return await service.send_load_profile_nodes(
+            id, current_user.login or "", profile_json, cmd_nodes
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.post("/{id}/nodes/{cmd}")
+async def send_cmd_nodes(
+    id: int,
+    cmd: str,
+    body: dict = Body(default_factory=dict),
+    current_user: User = Depends(get_current_user),
+    service: NodesService = Depends(get_nodes_service),
+):
+    try:
+        return await service.send_cmd_nodes(
+            id, current_user.login or "", cmd, body.get("nodes", [])
+        )
+    except Exception as exc:
+        raise _err(exc)

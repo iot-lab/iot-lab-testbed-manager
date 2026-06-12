@@ -1,0 +1,606 @@
+"""Single-experiment lifecycle: submit, stop, reload, dispatch, scripts, archive."""
+
+import json
+import logging
+import time
+import uuid
+from collections import defaultdict
+from pathlib import Path
+
+from app.clients.oar_client import OarClient
+from app.clients.rest_client import RestClient
+from app.core.config import Settings
+from app.schemas.experiment import (
+    AliasNodesExperiment,
+    ExperimentSite,
+    FirmwareAssociation,
+    PhysicalNodesExperiment,
+    ProfileAssociation,
+    ScriptAssociation,
+    ScriptConfigAssociation,
+    SiteAssociations,
+    WsToken,
+)
+from app.utils.nodes import nodes_by_site
+
+logger = logging.getLogger(__name__)
+
+# ─── filesystem helpers ──────────────────────────────────────────────────────
+
+
+def _exp_dir(settings: Settings, user_login: str, exp_id: int) -> Path:
+    base = Path(settings.experiments_home_path) / user_login / str(exp_id)
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def _lock(exp_dir: Path) -> Path:
+    return exp_dir / ".lock"
+
+
+def _check_lock(exp_dir: Path, timeout: float = 10.0) -> None:
+    lock = _lock(exp_dir)
+    deadline = time.time() + timeout
+    while lock.exists() and time.time() < deadline:
+        time.sleep(0.5)
+    if lock.exists():
+        raise OSError(f"Lock file still present: {lock}")
+
+
+def _create_lock(exp_dir: Path) -> None:
+    _lock(exp_dir).touch()
+
+
+def _delete_lock(exp_dir: Path) -> None:
+    _lock(exp_dir).unlink(missing_ok=True)
+
+
+def _read_experiment(exp_dir: Path, exp_id: int):
+    exp_file = exp_dir / f"{exp_id}.json"
+    if not exp_file.is_file():
+        raise FileNotFoundError(f"{exp_file} doesn't exist")
+    raw = exp_file.read_text()
+    data = json.loads(raw)
+    if data.get("type") == "alias":
+        return AliasNodesExperiment.model_validate(data)
+    return PhysicalNodesExperiment.model_validate(data)
+
+
+def _write_experiment(exp_dir: Path, exp_id: int, exp) -> None:
+    exp_file = exp_dir / f"{exp_id}.json"
+    exp_file.write_text(exp.model_dump_json(exclude_none=True))
+
+
+def _read_wstoken(exp_dir: Path) -> WsToken:
+    f = exp_dir / "wstoken.json"
+    if not f.is_file():
+        raise FileNotFoundError(f"{f} doesn't exist")
+    return WsToken.model_validate_json(f.read_text())
+
+
+def _write_wstoken(exp_dir: Path) -> None:
+    token = str(uuid.uuid4())
+    (exp_dir / "wstoken.json").write_text(json.dumps({"token": token}))
+
+
+def _delete_wstoken(exp_dir: Path) -> None:
+    (exp_dir / "wstoken.json").unlink(missing_ok=True)
+
+
+def _read_deployment(exp_dir: Path, exp_id: int) -> dict[str, list[str]]:
+    f = exp_dir / f"{exp_id}.log"
+    if not f.is_file():
+        raise FileNotFoundError(f"{f} doesn't exist")
+    return json.loads(f.read_text())
+
+
+def _write_deployment(
+    exp_dir: Path, exp_id: int, deployment: dict[str, dict[str, str]]
+) -> None:
+    simplified = {k: list(v.keys()) for k, v in deployment.items()}
+    (exp_dir / f"{exp_id}.log").write_text(json.dumps(simplified))
+
+
+def _get_exp_archive(exp_dir: Path, exp_id: int) -> Path:
+    """Return existing or create a new .tar.gz archive of the experiment directory."""
+    import tarfile
+
+    for f in exp_dir.iterdir():
+        if f.suffix == ".gz":
+            return f
+
+    archive_path = exp_dir / f"{exp_id}.tar.gz"
+    with tarfile.open(archive_path, "w:gz") as tar:
+        for f in exp_dir.iterdir():
+            if f.name == "wstoken.json":
+                continue
+            tar.add(f, arcname=f"{exp_id}/{f.name}")
+    return archive_path
+
+
+def _mime_type(name: str) -> str:
+    return "application/json" if name.endswith(".json") else "application/octet-stream"
+
+
+# ─── site-dispatch helpers ───────────────────────────────────────────────────
+
+
+def _create_experiment_sites(
+    exp: PhysicalNodesExperiment,
+    owner: str,
+    nodes_by_na: dict[str, dict[str, str]],
+) -> dict[str, ExperimentSite]:
+    site_nodes: dict[str, set[str]] = defaultdict(set)
+    for node in exp.nodes or []:
+        site = (nodes_by_na.get(node) or {}).get("site", "")
+        if site:
+            site_nodes[site].add(node)
+
+    result: dict[str, ExperimentSite] = {}
+    for site, nodes_set in site_nodes.items():
+        exp_site = ExperimentSite(owner=owner, nodes=nodes_set, duration=exp.duration)
+
+        if exp.firmwareassociations:
+            for fa in exp.firmwareassociations:
+                intersect = {n for n in (fa.nodes or []) if n in nodes_set}
+                if intersect:
+                    exp_site.firmwareassociations.append(
+                        FirmwareAssociation(
+                            firmwarename=fa.firmwarename, nodes=sorted(intersect)
+                        )
+                    )
+
+        if exp.profileassociations:
+            for pa in exp.profileassociations:
+                intersect = {n for n in (pa.nodes or []) if n in nodes_set}
+                if intersect:
+                    pname = pa.profilename or ""
+                    exp_site.profileassociations.append(
+                        ProfileAssociation(profilename=pname, nodes=sorted(intersect))
+                    )
+                    if exp.profiles and pname in exp.profiles:
+                        exp_site.profiles[pname] = exp.profiles[pname]
+
+        if exp.siteassociations and exp.siteassociations.script:
+            script_assocs = []
+            for sa in exp.siteassociations.script:
+                script_sites = sa.get_script_sites()
+                if not script_sites or site in script_sites:
+                    script_assocs.append(
+                        ScriptAssociation(scriptname=sa.scriptname, sites=sa.sites)
+                    )
+            if script_assocs:
+                exp_site.siteassociations = (
+                    exp_site.siteassociations or SiteAssociations()
+                )
+                exp_site.siteassociations.script = script_assocs
+
+        if exp.siteassociations and exp.siteassociations.scriptconfig:
+            config_assocs = []
+            for sca in exp.siteassociations.scriptconfig:
+                sca_sites = sca.get_script_sites()
+                if not sca_sites or site in sca_sites:
+                    config_assocs.append(
+                        ScriptConfigAssociation(
+                            scriptconfigname=sca.scriptconfigname, sites=sca.sites
+                        )
+                    )
+            if config_assocs:
+                exp_site.siteassociations = (
+                    exp_site.siteassociations or SiteAssociations()
+                )
+                exp_site.siteassociations.scriptconfig = config_assocs
+
+        result[site] = exp_site
+    return result
+
+
+async def _dispatch_multipart(
+    site_manager_map: dict[str, str],
+    path: str,
+    site_files: dict[str, list[tuple[str, bytes, str]]],
+    params: dict | None = None,
+) -> dict[str, dict[str, str]]:
+    merged: dict[str, dict[str, str]] = {}
+    for site, files in site_files.items():
+        url = site_manager_map.get(site, "")
+        if not url:
+            continue
+        client = RestClient(url)
+        raw = await client.post_multipart(path, files, params=params)
+        data: dict[str, dict[str, str]] = json.loads(raw)
+        for k, v in data.items():
+            merged.setdefault(k, {}).update(v)
+    return merged
+
+
+async def _dispatch_post(
+    site_manager_map: dict[str, str],
+    path: str,
+    site_bodies: dict[str, str],
+) -> dict[str, dict[str, str]]:
+    merged: dict[str, dict[str, str]] = {}
+    for site, body in site_bodies.items():
+        url = site_manager_map.get(site, "")
+        if not url:
+            continue
+        raw = await RestClient(url).post(path, body)
+        data: dict[str, dict[str, str]] = json.loads(raw)
+        for k, v in data.items():
+            merged.setdefault(k, {}).update(v)
+    return merged
+
+
+async def _dispatch_put(
+    site_manager_map: dict[str, str],
+    path: str,
+    sites: set[str],
+) -> dict[str, dict[str, str]]:
+    merged: dict[str, dict[str, str]] = {}
+    for site in sites:
+        url = site_manager_map.get(site, "")
+        if not url:
+            continue
+        raw = await RestClient(url).put(path)
+        data: dict[str, dict[str, str]] = json.loads(raw)
+        for k, v in data.items():
+            merged.setdefault(k, {}).update(v)
+    return merged
+
+
+async def _dispatch_delete(
+    site_manager_map: dict[str, str],
+    path: str,
+    sites: set[str],
+) -> dict[str, dict[str, str]]:
+    merged: dict[str, dict[str, str]] = {}
+    for site in sites:
+        url = site_manager_map.get(site, "")
+        if not url:
+            continue
+        raw = await RestClient(url).delete(path)
+        data: dict[str, dict[str, str]] = json.loads(raw)
+        for k, v in data.items():
+            merged.setdefault(k, {}).update(v)
+    return merged
+
+
+async def _dispatch_get(
+    site_manager_map: dict[str, str],
+    path: str,
+    sites: set[str],
+) -> dict[str, dict[str, str]]:
+    merged: dict[str, dict[str, str]] = {}
+    for site in sites:
+        url = site_manager_map.get(site, "")
+        if not url:
+            continue
+        raw = await RestClient(url).get(path)
+        data: dict[str, dict[str, str]] = json.loads(raw)
+        for k, v in data.items():
+            merged.setdefault(k, {}).update(v)
+    return merged
+
+
+# ─── service class ───────────────────────────────────────────────────────────
+
+
+class ExperimentService:
+    def __init__(self, oar_client: OarClient, settings: Settings):
+        self._oar = oar_client
+        self._settings = settings
+
+    def _site_map(self) -> dict[str, str]:
+        return self._settings.site_manager_map
+
+    def _exp_dir(self, user_login: str, exp_id: int) -> Path:
+        return _exp_dir(self._settings, user_login, exp_id)
+
+    async def get_experiment(self, exp_id: int, user_login: str, admin: bool) -> dict:
+        job = await self._oar.get_job_details(exp_id, user_login)
+        owner = job.user if admin else user_login
+        if not admin and owner != job.user:
+            raise PermissionError(f"User `{user_login}` is not authorized.")
+        exp_dir = self._exp_dir(owner, exp_id)
+        exp = _read_experiment(exp_dir, exp_id)
+        data = json.loads(job.model_dump_json(exclude_none=True))
+        exp_data = json.loads(exp.model_dump_json(exclude_none=True))
+        for k, v in data.items():
+            if k != "nodes":
+                exp_data[k] = v
+        exp_data.pop("duration", None)
+        exp_data.pop("reservation", None)
+        return exp_data
+
+    async def get_experiment_wstoken(
+        self, exp_id: int, user_login: str, admin: bool
+    ) -> WsToken:
+        job = await self._oar.get_job_details(exp_id, user_login)
+        owner = job.user if admin else user_login
+        if not admin and owner != job.user:
+            raise PermissionError(f"User `{user_login}` is not authorized.")
+        if job.state != "Running":
+            raise ValueError(f"Experiment state is not allowed: {job.state}")
+        return _read_wstoken(self._exp_dir(owner, exp_id))
+
+    async def stop_experiment(self, exp_id: int, user_login: str, admin: bool) -> dict:
+        job = await self._oar.get_job_details(exp_id, user_login)
+        if not admin and user_login != job.user:
+            raise PermissionError(f"User `{user_login}` is not authorized.")
+        if job.state not in ("Running", "Waiting", "Launching"):
+            raise ValueError(f"Experiment state is not allowed: {job.state}")
+        return await self._oar.stop_job(exp_id, user_login)
+
+    async def get_experiment_deployment(
+        self, exp_id: int, user_login: str, admin: bool
+    ) -> dict[str, list[str]]:
+        job = await self._oar.get_job_details(exp_id, user_login)
+        owner = job.user if admin else user_login
+        if not admin and owner != job.user:
+            raise PermissionError(f"User `{user_login}` is not authorized.")
+        if job.state not in ("Running", "Finishing", "Stopped", "Terminated"):
+            raise ValueError(f"Experiment state is not allowed: {job.state}")
+        exp_dir = self._exp_dir(owner, exp_id)
+        try:
+            return _read_deployment(exp_dir, exp_id)
+        except FileNotFoundError:
+            return {"1": list(job.nodes or [])}
+
+    async def start_experiment(self, exp_id: int) -> None:
+        """Called by OAR prologue — dispatches experiment to site managers."""
+        job = await self._oar.get_job_details(exp_id)
+        exp_dir = self._exp_dir(job.user, exp_id)
+        _check_lock(exp_dir)
+        exp = _read_experiment(exp_dir, exp_id)
+
+        if isinstance(exp, AliasNodesExperiment):
+            nodes_by_na = await self._oar.get_nodes_properties_by_na()
+            exp_nodes_props = [
+                nodes_by_na[na] for na in (job.nodes or []) if na in nodes_by_na
+            ]
+            exp = exp.get_physical_experiment(exp_nodes_props)
+            _write_experiment(exp_dir, exp_id, exp)
+
+        nodes_by_na = await self._oar.get_nodes_properties_by_na()
+        exp_sites = _create_experiment_sites(exp, job.user, nodes_by_na)  # type: ignore[arg-type]
+        _write_wstoken(exp_dir)
+
+        site_files: dict[str, list[tuple[str, bytes, str]]] = {}
+        for site, exp_site in exp_sites.items():
+            files: list[tuple[str, bytes, str]] = []
+            site_json_name = f"{exp_id}{site}.json"
+            files.append(
+                (
+                    site_json_name,
+                    exp_site.model_dump_json().encode(),
+                    "application/json",
+                )
+            )
+            for fw_name in exp_site.get_firmware_names():
+                fw_path = exp_dir / fw_name
+                if fw_path.is_file():
+                    files.append(
+                        (fw_name, fw_path.read_bytes(), "application/octet-stream")
+                    )
+            for script_name in exp_site.get_script_names():
+                s_path = exp_dir / script_name
+                if s_path.is_file():
+                    files.append(
+                        (script_name, s_path.read_bytes(), "application/octet-stream")
+                    )
+            for cfg_name in exp_site.get_script_config_names():
+                c_path = exp_dir / cfg_name
+                if c_path.is_file():
+                    files.append(
+                        (cfg_name, c_path.read_bytes(), "application/octet-stream")
+                    )
+            site_files[site] = files
+
+        ret = await _dispatch_multipart(
+            self._site_map(), f"experiments/{exp_id}", site_files
+        )
+        _write_deployment(exp_dir, exp_id, ret)
+        logger.info("Start experiment %d: %s", exp_id, ret)
+
+    async def stop_experiment_sites(self, exp_id: int) -> None:
+        """Called by OAR epilogue — notifies site managers to clean up."""
+        job = await self._oar.get_job_details(exp_id)
+        exp_dir = self._exp_dir(job.user, exp_id)
+        _delete_wstoken(exp_dir)
+        sites = set(nodes_by_site(list(job.nodes or [])).keys())
+        ret = await _dispatch_delete(self._site_map(), f"experiments/{exp_id}", sites)
+        logger.info("Stop experiment %d: %s", exp_id, ret)
+
+    async def get_experiment_nodes(
+        self, exp_id: int, user_login: str, admin: bool
+    ) -> list[dict]:
+        job = await self._oar.get_job_details(exp_id, user_login)
+        if not admin and user_login != job.user:
+            raise PermissionError(f"User `{user_login}` is not authorized.")
+        by_na = await self._oar.get_nodes_properties_by_na()
+        return [by_na[na] for na in (job.nodes or []) if na in by_na]
+
+    async def get_experiment_archive(self, exp_id: int, user_login: str) -> Path:
+        job = await self._oar.get_job_details(exp_id, user_login)
+        if user_login != job.user:
+            raise PermissionError(f"User `{user_login}` is not authorized.")
+        exp_dir = self._exp_dir(user_login, exp_id)
+        return _get_exp_archive(exp_dir, exp_id)
+
+    async def submit_experiment(
+        self,
+        exp_json: bytes,
+        firmware_files: dict[str, bytes],
+        script_files: dict[str, bytes],
+        user_login: str,
+    ) -> dict:
+        """Submit a new experiment: validate, save files, call OAR."""
+        import shutil
+        import tempfile
+
+        from app.utils.firmware import decode_base64_if_needed
+
+        data = json.loads(exp_json)
+        if data.get("type") == "alias":
+            exp: PhysicalNodesExperiment | AliasNodesExperiment = (
+                AliasNodesExperiment.model_validate(data)
+            )
+        else:
+            exp = PhysicalNodesExperiment.model_validate(data)
+
+        exp.check_base()
+
+        # Write firmware to temp dir and decode base64 if needed
+        tmp_dir = Path(tempfile.mkdtemp())
+        try:
+            decoded_firmware: dict[str, bytes] = {}
+            for name, content in firmware_files.items():
+                tmp_fw = tmp_dir / name
+                tmp_fw.write_bytes(content)
+                decode_base64_if_needed(tmp_fw)
+                decoded_firmware[name] = tmp_fw.read_bytes()
+
+            if isinstance(exp, PhysicalNodesExperiment):
+                await self._oar.check_job_resources_state(
+                    user_login, set(exp.nodes or [])
+                )
+            elif isinstance(exp, AliasNodesExperiment):
+                pass  # cluster size handled inside submit_job
+
+            ret = await self._oar.submit_job(exp, user_login)
+            exp_id = ret.get("id")
+            if exp_id:
+                exp_dir = self._exp_dir(user_login, int(exp_id))
+                _create_lock(exp_dir)
+                try:
+                    _write_experiment(exp_dir, int(exp_id), exp)
+                    for name, content in decoded_firmware.items():
+                        (exp_dir / name).write_bytes(content)
+                    for name, content in script_files.items():
+                        (exp_dir / name).write_bytes(content)
+                finally:
+                    _delete_lock(exp_dir)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        return ret
+
+    async def reload_experiment(
+        self, exp_id: int, user_login: str, scheduled: dict
+    ) -> dict:
+        job = await self._oar.get_job_details(exp_id, user_login)
+        if user_login != job.user:
+            raise PermissionError(f"User `{user_login}` is not authorized.")
+        if job.state not in ("Stopped", "Terminated"):
+            raise ValueError(f"Experiment state is not allowed: {job.state}")
+
+        exp_dir = self._exp_dir(user_login, exp_id)
+        exp = _read_experiment(exp_dir, exp_id)
+        # Apply scheduled overrides
+        if "reservation" in scheduled:
+            exp = exp.model_copy(update={"reservation": scheduled["reservation"]})
+        if "duration" in scheduled:
+            exp = exp.model_copy(update={"duration": int(scheduled["duration"])})
+
+        ret = await self._oar.submit_job(exp, user_login)
+        new_id = ret.get("id")
+        if new_id:
+            new_dir = self._exp_dir(user_login, int(new_id))
+            _create_lock(new_dir)
+            try:
+                _write_experiment(new_dir, int(new_id), exp)
+                for fw_name in exp.get_firmware_names():
+                    src = exp_dir / fw_name
+                    if src.is_file():
+                        (new_dir / fw_name).write_bytes(src.read_bytes())
+                for sc_name in exp.get_script_names():
+                    src = exp_dir / sc_name
+                    if src.is_file():
+                        (new_dir / sc_name).write_bytes(src.read_bytes())
+                for sc_cfg in exp.get_script_config_names():
+                    src = exp_dir / sc_cfg
+                    if src.is_file():
+                        (new_dir / sc_cfg).write_bytes(src.read_bytes())
+            finally:
+                _delete_lock(new_dir)
+        return ret
+
+    async def run_experiment_scripts(
+        self,
+        exp_id: int,
+        site_assoc_json: bytes,
+        script_files: dict[str, bytes],
+        user_login: str,
+    ) -> dict[str, dict[str, str]]:
+        job = await self._oar.get_job_details(exp_id, user_login)
+        if user_login != job.user:
+            raise PermissionError(f"User `{user_login}` is not authorized.")
+        if job.state != "Running":
+            raise ValueError(f"Experiment state is not allowed: {job.state}")
+
+        from app.schemas.experiment import SiteAssociations
+
+        sa = SiteAssociations.model_validate_json(site_assoc_json)
+        exp_sites = set(nodes_by_site(list(job.nodes or [])).keys())
+        sa.check_site_associations(exp_sites)
+
+        site_files: dict[str, list[tuple[str, bytes, str]]] = {}
+        for script_assoc in sa.script or []:
+            sites_for = script_assoc.get_script_sites() or exp_sites
+            for site in sites_for:
+                files: list[tuple[str, bytes, str]] = []
+                if sa.scriptconfig:
+                    for sca in sa.scriptconfig:
+                        cfg_sites = sca.get_script_sites() or exp_sites
+                        if site in cfg_sites and sca.scriptconfigname in script_files:
+                            cfg_name = sca.scriptconfigname or ""
+                            files.append(
+                                (
+                                    cfg_name,
+                                    script_files[cfg_name],
+                                    "application/octet-stream",
+                                )
+                            )
+                script_name = script_assoc.scriptname or ""
+                if script_name in script_files:
+                    files.append(
+                        (
+                            script_name,
+                            script_files[script_name],
+                            "application/octet-stream",
+                        )
+                    )
+                sa_json = sa.model_dump_json()
+                files.append(("siteassoc.json", sa_json.encode(), "application/json"))
+                site_files[site] = files
+
+        uri = f"experiments/{exp_id}/script/{user_login}?run"
+        return await _dispatch_multipart(self._site_map(), uri, site_files)
+
+    async def kill_experiment_scripts(
+        self, exp_id: int, sites: list[str], user_login: str
+    ) -> dict[str, dict[str, str]]:
+        job = await self._oar.get_job_details(exp_id, user_login)
+        if user_login != job.user:
+            raise PermissionError(f"User `{user_login}` is not authorized.")
+        if job.state != "Running":
+            raise ValueError(f"Experiment state is not allowed: {job.state}")
+        return await _dispatch_put(
+            self._site_map(),
+            f"experiments/{exp_id}/script?kill",
+            set(sites),
+        )
+
+    async def get_experiment_scripts_status(
+        self, exp_id: int, sites: list[str], user_login: str
+    ) -> dict[str, dict[str, str]]:
+        job = await self._oar.get_job_details(exp_id, user_login)
+        if user_login != job.user:
+            raise PermissionError(f"User `{user_login}` is not authorized.")
+        if job.state != "Running":
+            raise ValueError(f"Experiment state is not allowed: {job.state}")
+        return await _dispatch_get(
+            self._site_map(),
+            f"experiments/{exp_id}/script?status",
+            set(sites),
+        )

@@ -1,0 +1,28 @@
+[Unit]
+Description=IoT-LAB Testbed Manager API
+Documentation=https://github.com/iot-lab/testbed-manager
+After=network.target
+
+[Service]
+Type=exec
+User=iotlab
+Group=iotlab
+WorkingDirectory=/opt/iot-lab/testbed-manager
+EnvironmentFile=/etc/iotlab/testbed-manager.env
+ExecStart=/opt/iot-lab/testbed-manager/venv/bin/uvicorn app.main:app \
+    --host 127.0.0.1 \
+    --port 8081 \
+    --workers 4 \
+    --proxy-headers \
+    --forwarded-allow-ips "*"
+Restart=on-failure
+RestartSec=5s
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/iotlab/users /iotlab/profiles /iotlab/firmwares
+
+[Install]
+WantedBy=multi-user.target

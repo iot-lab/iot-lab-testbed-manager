@@ -1,0 +1,557 @@
+"""Tests for UsersService."""
+
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from app.schemas.user import Group, User
+
+
+@pytest.fixture
+def tmp_settings(tmp_path):
+    s = MagicMock()
+    s.experiments_home_path = str(tmp_path)
+    s.experiments_profiles_path = "profiles"
+    s.firmwares_path = "firmwares"
+    s.smtp_host = "localhost"
+    s.smtp_port = 25
+    s.smtp_admin_email = "admin@iot-lab.info"
+    s.web_api_url = "http://localhost:8080"
+    return s
+
+
+@pytest.fixture
+def ldap_client():
+    return MagicMock()
+
+
+class TestUsersServiceSync:
+    def test_get_users_delegates_to_ldap(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.get_users.return_value = [User(login="alice")]
+        svc = UsersService(ldap_client, tmp_settings)
+        result = svc.get_users()
+        ldap_client.get_users.assert_called_once_with(None, None, None)
+        assert result[0].login == "alice"
+
+    def test_get_user_delegates_to_ldap(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(login="alice")
+        svc = UsersService(ldap_client, tmp_settings)
+        result = svc.get_user("alice")
+        ldap_client.get_user.assert_called_once_with("alice")
+        assert result.login == "alice"
+
+    def test_get_user_not_found_raises_runtime(self, tmp_settings, ldap_client):
+        from app.clients.ldap_client import LdapException
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.side_effect = LdapException("not found")
+        svc = UsersService(ldap_client, tmp_settings)
+        with pytest.raises(RuntimeError, match="doesn't exist"):
+            svc.get_user("missing")
+
+    def test_get_ssh_keys(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user_ssh_key.return_value = User(
+            login="alice", sshkeys=["ssh-rsa AAAA"]
+        )
+        svc = UsersService(ldap_client, tmp_settings)
+        result = svc.get_ssh_keys("alice")
+        assert result.sshkeys == ["ssh-rsa AAAA"]
+
+    def test_set_password_mismatch(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        svc = UsersService(ldap_client, tmp_settings)
+        with pytest.raises(ValueError, match="mismatch"):
+            svc.set_password("alice", "old", "new1", "new2")
+
+    def test_set_password_invalid(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        svc = UsersService(ldap_client, tmp_settings)
+        with pytest.raises((ValueError, RuntimeError)):
+            svc.set_password("alice", "old", "weak", "weak")
+
+    def test_is_admin_true(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.is_user_admin.return_value = True
+        svc = UsersService(ldap_client, tmp_settings)
+        assert svc.is_admin(User(login="admin")) is True
+
+    def test_is_admin_false(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.is_user_admin.return_value = False
+        svc = UsersService(ldap_client, tmp_settings)
+        assert svc.is_admin(User(login="alice")) is False
+
+    def test_get_groups(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.get_groups.return_value = [Group(name="admins")]
+        svc = UsersService(ldap_client, tmp_settings)
+        result = svc.get_groups()
+        assert result[0].name == "admins"
+
+    def test_create_group(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        g = Group(name="newgroup")
+        ldap_client.add_group.return_value = g
+        svc = UsersService(ldap_client, tmp_settings)
+        svc.create_group(g)
+        ldap_client.add_group.assert_called_once_with(g)
+
+    def test_delete_ssh_key_valid_index(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user_ssh_key.return_value = User(
+            login="alice", sshkeys=["key0", "key1"]
+        )
+        ldap_client.modify_user_ssh_key.return_value = None
+        svc = UsersService(ldap_client, tmp_settings)
+        svc.delete_ssh_key("alice", 0)
+        call_arg = ldap_client.modify_user_ssh_key.call_args[0][0]
+        assert call_arg.sshkeys == ["key1"]
+
+    def test_delete_ssh_key_invalid_index(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user_ssh_key.return_value = User(
+            login="alice", sshkeys=["key0"]
+        )
+        svc = UsersService(ldap_client, tmp_settings)
+        with pytest.raises(IndexError, match="Bad ssh key index"):
+            svc.delete_ssh_key("alice", 5)
+
+    def test_purge_expired_activation_files(self, tmp_settings, ldap_client):
+        import os
+        import time
+
+        from app.services.users_service import UsersService
+
+        svc = UsersService(ldap_client, tmp_settings)
+        users_dir = Path(tmp_settings.experiments_home_path) / "users"
+        users_dir.mkdir(parents=True)
+        old_file = users_dir / "old.json"
+        old_file.write_text("{}")
+        old_mtime = time.time() - 90000
+        os.utime(old_file, (old_mtime, old_mtime))
+        fresh_file = users_dir / "fresh.json"
+        fresh_file.write_text("{}")
+        svc.purge_expired_activation_files()
+        assert not old_file.exists()
+        assert fresh_file.exists()
+
+
+class TestUsersServiceAsync:
+    @pytest.mark.anyio
+    async def test_create_user_inactive_saves_activation_file(
+        self, tmp_settings, ldap_client
+    ):
+        from app.services.users_service import UsersService
+
+        ldap_client.is_user_exist.return_value = False
+        svc = UsersService(ldap_client, tmp_settings)
+        user = User(
+            login="alice",
+            firstName="Alice",
+            lastName="Smith",
+            email="alice@example.com",
+            status="inactive",
+            category="Academic",
+            organization="INRIA",
+            city="Grenoble",
+            country="France",
+        )
+        with patch(
+            "app.services.users_service._send_tmpl", new_callable=AsyncMock
+        ) as mock_send:
+            result = await svc.create_user(user)
+        assert result.sha256hash is not None
+        assert len(result.sha256hash) == 64
+        assert mock_send.call_count == 2
+
+    @pytest.mark.anyio
+    async def test_create_user_active_adds_to_ldap(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.is_user_exist.return_value = False
+        ldap_client.add_user.return_value = User(login="alice", status="active")
+        svc = UsersService(ldap_client, tmp_settings)
+        user = User(
+            login="alice",
+            firstName="Alice",
+            lastName="Smith",
+            email="alice@example.com",
+            status="active",
+        )
+        with patch("app.services.users_service._send_tmpl", new_callable=AsyncMock):
+            with patch("app.services.users_service._send", new_callable=AsyncMock):
+                await svc.create_user(user, mailing_list=True)
+        ldap_client.add_user.assert_called_once()
+
+    @pytest.mark.anyio
+    async def test_create_user_already_exists(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.is_user_exist.return_value = True
+        svc = UsersService(ldap_client, tmp_settings)
+        user = User(
+            login="alice",
+            firstName="Alice",
+            lastName="Smith",
+            email="alice@example.com",
+            status="active",
+        )
+        with pytest.raises(ValueError, match="already exist"):
+            await svc.create_user(user)
+
+    @pytest.mark.anyio
+    async def test_activate_user_calls_ldap(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService, _save_activation_file
+
+        ldap_client.add_user.return_value = User(
+            login="alice",
+            email="alice@test.com",
+            firstName="A",
+            lastName="S",
+            status="active",
+        )
+        svc = UsersService(ldap_client, tmp_settings)
+        user = User(
+            login="alice",
+            firstName="Alice",
+            lastName="Smith",
+            email="alice@test.com",
+            status="active",
+        )
+        sha = _save_activation_file(tmp_settings, user)
+        with patch("app.services.users_service._send_tmpl", new_callable=AsyncMock):
+            with patch("app.services.users_service._send", new_callable=AsyncMock):
+                await svc.activate_user(sha)
+        ldap_client.add_user.assert_called_once()
+
+    @pytest.mark.anyio
+    async def test_activate_user_missing_hash(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        svc = UsersService(ldap_client, tmp_settings)
+        with pytest.raises(FileNotFoundError):
+            await svc.activate_user("a" * 64)
+
+    @pytest.mark.anyio
+    async def test_activate_user_with_provided_password(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService, _save_activation_file
+
+        created = User(
+            login="alice",
+            email="alice@test.com",
+            firstName="A",
+            lastName="S",
+            status="active",
+        )
+        ldap_client.add_user.return_value = created
+        svc = UsersService(ldap_client, tmp_settings)
+        user = User(
+            login="alice",
+            firstName="Alice",
+            lastName="Smith",
+            email="alice@test.com",
+            status="active",
+        )
+        user.password = "Secret1!"
+        sha = _save_activation_file(tmp_settings, user)
+        with patch("app.services.users_service._send_tmpl", new_callable=AsyncMock):
+            with patch("app.services.users_service._send", new_callable=AsyncMock):
+                await svc.activate_user(sha)
+        ldap_client.add_user.assert_called_once()
+
+    @pytest.mark.anyio
+    async def test_create_user_active_with_admin_email(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.is_user_exist.return_value = False
+        ldap_client.add_user.return_value = User(login="alice", status="active")
+        svc = UsersService(ldap_client, tmp_settings)
+        user = User(
+            login="alice",
+            firstName="Alice",
+            lastName="Smith",
+            email="alice@example.com",
+            status="active",
+        )
+        with patch("app.services.users_service._send_tmpl", new_callable=AsyncMock):
+            await svc.create_user(user, send_admin_email=True)
+        ldap_client.add_user.assert_called_once()
+
+    @pytest.mark.anyio
+    async def test_create_users_bulk_creates_all(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.is_user_exist.return_value = False
+        ldap_client.add_user.side_effect = lambda u: u
+        svc = UsersService(ldap_client, tmp_settings)
+        users = [
+            User(login="alice", firstName="Alice", lastName="A", email="a@x.com", status="active"),
+            User(login="bob01", firstName="Bob", lastName="B", email="b@x.com", status="active"),
+        ]
+        with patch("app.services.users_service._send", new_callable=AsyncMock):
+            result = await svc.create_users_bulk(users)
+        assert len(result) == 2
+
+    @pytest.mark.anyio
+    async def test_create_users_bulk_existing_user_raises(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.is_user_exist.return_value = True
+        svc = UsersService(ldap_client, tmp_settings)
+        users = [User(login="alice", firstName="Alice", lastName="A", email="a@x.com", status="active")]
+        with pytest.raises(RuntimeError, match="Create users error"):
+            await svc.create_users_bulk(users)
+
+    @pytest.mark.anyio
+    async def test_modify_user_no_changes(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(
+            login="alice", email="alice@example.com", status="active"
+        )
+        ldap_client.modify_user.return_value = None
+        svc = UsersService(ldap_client, tmp_settings)
+        await svc.modify_user(User(login="alice"))
+
+    @pytest.mark.anyio
+    async def test_modify_user_email_change_updates_mailing_list(
+        self, tmp_settings, ldap_client
+    ):
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(
+            login="alice", email="old@example.com", status="active"
+        )
+        ldap_client.modify_user.return_value = None
+        svc = UsersService(ldap_client, tmp_settings)
+        with patch("app.services.users_service._send", new_callable=AsyncMock) as mock_send:
+            await svc.modify_user(User(login="alice", email="new@example.com"))
+        assert mock_send.call_count == 2
+
+    @pytest.mark.anyio
+    async def test_modify_user_activate_sends_mailing_list(
+        self, tmp_settings, ldap_client
+    ):
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(
+            login="alice", email="alice@example.com", status="inactive"
+        )
+        ldap_client.modify_user.return_value = None
+        svc = UsersService(ldap_client, tmp_settings)
+        with patch("app.services.users_service._send", new_callable=AsyncMock) as mock_send:
+            await svc.modify_user(User(login="alice", status="active"))
+        assert mock_send.call_count == 1
+
+    @pytest.mark.anyio
+    async def test_modify_user_deactivate_sends_del(
+        self, tmp_settings, ldap_client
+    ):
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(
+            login="alice", email="alice@example.com", status="active"
+        )
+        ldap_client.modify_user.return_value = None
+        svc = UsersService(ldap_client, tmp_settings)
+        with patch("app.services.users_service._send", new_callable=AsyncMock) as mock_send:
+            await svc.modify_user(User(login="alice", status="inactive"))
+        assert mock_send.call_count == 1
+
+    @pytest.mark.anyio
+    async def test_modify_user_ldap_error_raises_runtime(self, tmp_settings, ldap_client):
+        from app.clients.ldap_client import LdapException
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.side_effect = LdapException("fail")
+        svc = UsersService(ldap_client, tmp_settings)
+        with pytest.raises(RuntimeError, match="Modify user error"):
+            await svc.modify_user(User(login="alice"))
+
+    @pytest.mark.anyio
+    async def test_delete_user_standard(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(
+            login="alice", email="alice@example.com"
+        )
+        ldap_client.delete_user.return_value = None
+        svc = UsersService(ldap_client, tmp_settings)
+        await svc.delete_user(User(login="alice"))
+        ldap_client.delete_user.assert_called_once()
+
+    @pytest.mark.anyio
+    async def test_delete_user_with_mailing_list(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(
+            login="alice", email="alice@example.com"
+        )
+        ldap_client.delete_user.return_value = None
+        svc = UsersService(ldap_client, tmp_settings)
+        with patch("app.services.users_service._send", new_callable=AsyncMock) as mock_send:
+            await svc.delete_user(User(login="alice"), mailing_list=True)
+        mock_send.assert_awaited_once()
+
+    @pytest.mark.anyio
+    async def test_delete_user_iot_lab_email_skips_mailing_list(
+        self, tmp_settings, ldap_client
+    ):
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(
+            login="admin", email="admin@iot-lab.info"
+        )
+        ldap_client.delete_user.return_value = None
+        svc = UsersService(ldap_client, tmp_settings)
+        with patch("app.services.users_service._send", new_callable=AsyncMock) as mock_send:
+            await svc.delete_user(User(login="admin"), mailing_list=True)
+        mock_send.assert_not_awaited()
+
+    @pytest.mark.anyio
+    async def test_delete_user_ldap_error_raises_runtime(self, tmp_settings, ldap_client):
+        from app.clients.ldap_client import LdapException
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.side_effect = LdapException("fail")
+        svc = UsersService(ldap_client, tmp_settings)
+        with pytest.raises(RuntimeError, match="Delete user error"):
+            await svc.delete_user(User(login="alice"))
+
+    @pytest.mark.anyio
+    async def test_reset_password(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.reset_password.return_value = User(
+            login="alice", email="alice@example.com"
+        )
+        svc = UsersService(ldap_client, tmp_settings)
+        with patch("app.services.users_service._send_tmpl", new_callable=AsyncMock):
+            await svc.reset_password(User(login="alice"))
+        ldap_client.reset_password.assert_called_once()
+
+    @pytest.mark.anyio
+    async def test_reset_password_ldap_error_raises_runtime(self, tmp_settings, ldap_client):
+        from app.clients.ldap_client import LdapException
+        from app.services.users_service import UsersService
+
+        ldap_client.reset_password.side_effect = LdapException("fail")
+        svc = UsersService(ldap_client, tmp_settings)
+        with pytest.raises(RuntimeError, match="Reset password error"):
+            await svc.reset_password(User(login="alice"))
+
+    @pytest.mark.anyio
+    async def test_send_users_email(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        svc = UsersService(ldap_client, tmp_settings)
+        with patch("app.services.users_service._send", new_callable=AsyncMock) as mock_send:
+            await svc.send_users_email(
+                ["a@x.com", "b@x.com"], "Hello", "Body"
+            )
+        assert mock_send.call_count == 2
+
+
+class TestUsersServiceSyncErrors:
+    def test_get_users_ldap_error_raises_runtime(self, tmp_settings, ldap_client):
+        from app.clients.ldap_client import LdapException
+        from app.services.users_service import UsersService
+
+        ldap_client.get_users.side_effect = LdapException("fail")
+        svc = UsersService(ldap_client, tmp_settings)
+        with pytest.raises(RuntimeError, match="Get users error"):
+            svc.get_users()
+
+    def test_get_ssh_keys_ldap_error_raises_runtime(self, tmp_settings, ldap_client):
+        from app.clients.ldap_client import LdapException
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user_ssh_key.side_effect = LdapException("fail")
+        svc = UsersService(ldap_client, tmp_settings)
+        with pytest.raises(RuntimeError, match="Get ssh keys error"):
+            svc.get_ssh_keys("alice")
+
+    def test_set_ssh_keys_ldap_error_raises_runtime(self, tmp_settings, ldap_client):
+        from app.clients.ldap_client import LdapException
+        from app.services.users_service import UsersService
+
+        ldap_client.modify_user_ssh_key.side_effect = LdapException("fail")
+        svc = UsersService(ldap_client, tmp_settings)
+        with pytest.raises(RuntimeError, match="Set ssh keys error"):
+            svc.set_ssh_keys(User(login="alice"))
+
+    def test_set_password_valid(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.modify_password.return_value = None
+        svc = UsersService(ldap_client, tmp_settings)
+        svc.set_password("alice", "old", "Secret1!", "Secret1!")
+        ldap_client.modify_password.assert_called_once()
+
+    def test_set_password_ldap_error_raises_runtime(self, tmp_settings, ldap_client):
+        from app.clients.ldap_client import LdapException
+        from app.services.users_service import UsersService
+
+        ldap_client.modify_password.side_effect = LdapException("fail")
+        svc = UsersService(ldap_client, tmp_settings)
+        with pytest.raises(RuntimeError, match="Set password error"):
+            svc.set_password("alice", "old", "Secret1!", "Secret1!")
+
+    def test_get_groups_ldap_error_raises_runtime(self, tmp_settings, ldap_client):
+        from app.clients.ldap_client import LdapException
+        from app.services.users_service import UsersService
+
+        ldap_client.get_groups.side_effect = LdapException("fail")
+        svc = UsersService(ldap_client, tmp_settings)
+        with pytest.raises(RuntimeError, match="Get groups error"):
+            svc.get_groups()
+
+    def test_create_group_ldap_error_raises_runtime(self, tmp_settings, ldap_client):
+        from app.clients.ldap_client import LdapException
+        from app.services.users_service import UsersService
+
+        ldap_client.add_group.side_effect = LdapException("fail")
+        svc = UsersService(ldap_client, tmp_settings)
+        with pytest.raises(RuntimeError, match="Add group error"):
+            svc.create_group(Group(name="mygroup"))
+
+    def test_delete_group_calls_ldap(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.delete_group.return_value = None
+        svc = UsersService(ldap_client, tmp_settings)
+        svc.delete_group(Group(name="mygroup"))
+        ldap_client.delete_group.assert_called_once()
+
+    def test_delete_group_ldap_error_raises_runtime(self, tmp_settings, ldap_client):
+        from app.clients.ldap_client import LdapException
+        from app.services.users_service import UsersService
+
+        ldap_client.delete_group.side_effect = LdapException("fail")
+        svc = UsersService(ldap_client, tmp_settings)
+        with pytest.raises(RuntimeError, match="Delete group error"):
+            svc.delete_group(Group(name="mygroup"))
+
+    def test_is_admin_ldap_error_raises_runtime(self, tmp_settings, ldap_client):
+        from app.clients.ldap_client import LdapException
+        from app.services.users_service import UsersService
+
+        ldap_client.is_user_admin.side_effect = LdapException("fail")
+        svc = UsersService(ldap_client, tmp_settings)
+        with pytest.raises(RuntimeError, match="Is admin error"):
+            svc.is_admin(User(login="alice"))

@@ -1,0 +1,951 @@
+"""Tests for ExperimentService and its pure helpers."""
+
+import json
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import httpx
+import pytest
+import respx
+
+from app.schemas.experiment import (
+    AliasNodesExperiment,
+    FirmwareAssociation,
+    PhysicalNodesExperiment,
+    ProfileAssociation,
+    ScriptAssociation,
+    ScriptConfigAssociation,
+    SiteAssociations,
+)
+from app.schemas.node import AliasNodes, AliasProperties
+from app.services.experiment_service import (
+    _check_lock,
+    _create_experiment_sites,
+    _create_lock,
+    _delete_lock,
+    _delete_wstoken,
+    _get_exp_archive,
+    _mime_type,
+    _read_deployment,
+    _read_experiment,
+    _read_wstoken,
+    _write_deployment,
+    _write_experiment,
+    _write_wstoken,
+)
+
+
+# ─── filesystem helper tests ──────────────────────────────────────────────────
+
+
+class TestLockHelpers:
+    def test_create_and_delete_lock(self, tmp_path):
+        _create_lock(tmp_path)
+        assert (tmp_path / ".lock").exists()
+        _delete_lock(tmp_path)
+        assert not (tmp_path / ".lock").exists()
+
+    def test_check_lock_no_lock(self, tmp_path):
+        _check_lock(tmp_path, timeout=0.1)  # should not raise
+
+    def test_check_lock_raises_when_locked(self, tmp_path):
+        _create_lock(tmp_path)
+        with pytest.raises(OSError, match="Lock file"):
+            _check_lock(tmp_path, timeout=0.01)
+        _delete_lock(tmp_path)
+
+
+class TestReadWriteExperiment:
+    def test_round_trip_physical(self, tmp_path):
+        exp = PhysicalNodesExperiment(
+            name="test", duration=60, nodes=["m3-1.grenoble.iot-lab.info"]
+        )
+        _write_experiment(tmp_path, 42, exp)
+        loaded = _read_experiment(tmp_path, 42)
+        assert isinstance(loaded, PhysicalNodesExperiment)
+        assert loaded.name == "test"
+
+    def test_round_trip_alias(self, tmp_path):
+        exp = AliasNodesExperiment(
+            name="alias",
+            duration=60,
+            nodes=[
+                AliasNodes(
+                    alias="1",
+                    nbnodes=1,
+                    properties=AliasProperties(
+                        archi="m3:at86rf231", site="grenoble", mobile=True
+                    ),
+                )
+            ],
+        )
+        _write_experiment(tmp_path, 7, exp)
+        loaded = _read_experiment(tmp_path, 7)
+        assert isinstance(loaded, AliasNodesExperiment)
+
+    def test_read_missing_raises(self, tmp_path):
+        with pytest.raises(FileNotFoundError):
+            _read_experiment(tmp_path, 999)
+
+
+class TestReadWriteWstoken:
+    def test_round_trip(self, tmp_path):
+        _write_wstoken(tmp_path)
+        token = _read_wstoken(tmp_path)
+        assert token.token is not None
+        assert len(token.token) == 36  # UUID format
+
+    def test_delete(self, tmp_path):
+        _write_wstoken(tmp_path)
+        _delete_wstoken(tmp_path)
+        assert not (tmp_path / "wstoken.json").exists()
+
+    def test_delete_missing_is_noop(self, tmp_path):
+        _delete_wstoken(tmp_path)  # should not raise
+
+    def test_read_missing_raises(self, tmp_path):
+        with pytest.raises(FileNotFoundError):
+            _read_wstoken(tmp_path)
+
+
+class TestReadWriteDeployment:
+    def test_round_trip(self, tmp_path):
+        data = {"site1": {"m3-1.g.i": "OK", "m3-2.g.i": "OK"}}
+        _write_deployment(tmp_path, 1, data)
+        loaded = _read_deployment(tmp_path, 1)
+        assert "site1" in loaded
+        assert "m3-1.g.i" in loaded["site1"]
+
+    def test_read_missing_raises(self, tmp_path):
+        with pytest.raises(FileNotFoundError):
+            _read_deployment(tmp_path, 99)
+
+
+class TestGetExpArchive:
+    def test_creates_archive(self, tmp_path):
+        (tmp_path / "42.json").write_text('{"name":"test"}')
+        archive = _get_exp_archive(tmp_path, 42)
+        assert archive.suffix == ".gz"
+        assert archive.exists()
+
+    def test_returns_existing_archive(self, tmp_path):
+        existing = tmp_path / "42.tar.gz"
+        existing.write_bytes(b"fake")
+        result = _get_exp_archive(tmp_path, 42)
+        assert result == existing
+
+    def test_wstoken_excluded_from_archive(self, tmp_path):
+        import tarfile
+
+        (tmp_path / "42.json").write_text("{}")
+        (tmp_path / "wstoken.json").write_text('{"token":"secret"}')
+        archive = _get_exp_archive(tmp_path, 42)
+        with tarfile.open(archive) as tar:
+            names = tar.getnames()
+        assert not any("wstoken" in n for n in names)
+
+
+class TestMimeType:
+    def test_json(self):
+        assert _mime_type("file.json") == "application/json"
+
+    def test_binary(self):
+        assert _mime_type("fw.elf") == "application/octet-stream"
+
+
+class TestDispatchHelpers:
+    """Direct tests of the _dispatch_* pure async functions."""
+
+    @pytest.mark.anyio
+    async def test_dispatch_multipart_merges_results(self):
+        from app.services.experiment_service import _dispatch_multipart
+
+        with respx.mock:
+            respx.post("http://grenoble/experiments/1").mock(
+                return_value=httpx.Response(
+                    200, text='{"grenoble":{"m3-1":"OK"}}'
+                )
+            )
+            result = await _dispatch_multipart(
+                {"grenoble": "http://grenoble"},
+                "experiments/1",
+                {"grenoble": [("file.json", b"{}", "application/json")]},
+            )
+        assert result["grenoble"]["m3-1"] == "OK"
+
+    @pytest.mark.anyio
+    async def test_dispatch_multipart_skips_unknown_site(self):
+        from app.services.experiment_service import _dispatch_multipart
+
+        result = await _dispatch_multipart(
+            {},
+            "experiments/1",
+            {"unknown": [("f", b"", "application/octet-stream")]},
+        )
+        assert result == {}
+
+    @pytest.mark.anyio
+    async def test_dispatch_post_merges_results(self):
+        from app.services.experiment_service import _dispatch_post
+
+        with respx.mock:
+            respx.post("http://grenoble/nodes").mock(
+                return_value=httpx.Response(200, text='{"grenoble":{"m3-1":"OK"}}')
+            )
+            result = await _dispatch_post(
+                {"grenoble": "http://grenoble"},
+                "nodes",
+                {"grenoble": '{"nodes":[]}'},
+            )
+        assert result["grenoble"]["m3-1"] == "OK"
+
+    @pytest.mark.anyio
+    async def test_dispatch_post_skips_unknown_site(self):
+        from app.services.experiment_service import _dispatch_post
+
+        result = await _dispatch_post({}, "nodes", {"unknown": "{}"})
+        assert result == {}
+
+    @pytest.mark.anyio
+    async def test_dispatch_put_merges_results(self):
+        from app.services.experiment_service import _dispatch_put
+
+        with respx.mock:
+            respx.put("http://grenoble/nodes").mock(
+                return_value=httpx.Response(200, text='{"grenoble":{"m3-1":"OK"}}')
+            )
+            result = await _dispatch_put(
+                {"grenoble": "http://grenoble"}, "nodes", {"grenoble"}
+            )
+        assert result["grenoble"]["m3-1"] == "OK"
+
+    @pytest.mark.anyio
+    async def test_dispatch_put_skips_unknown_site(self):
+        from app.services.experiment_service import _dispatch_put
+
+        result = await _dispatch_put({}, "nodes", {"unknown"})
+        assert result == {}
+
+    @pytest.mark.anyio
+    async def test_dispatch_delete_merges_results(self):
+        from app.services.experiment_service import _dispatch_delete
+
+        with respx.mock:
+            respx.delete("http://grenoble/experiments/1").mock(
+                return_value=httpx.Response(200, text='{"grenoble":{"status":"OK"}}')
+            )
+            result = await _dispatch_delete(
+                {"grenoble": "http://grenoble"}, "experiments/1", {"grenoble"}
+            )
+        assert result["grenoble"]["status"] == "OK"
+
+    @pytest.mark.anyio
+    async def test_dispatch_delete_skips_unknown_site(self):
+        from app.services.experiment_service import _dispatch_delete
+
+        result = await _dispatch_delete({}, "experiments/1", {"unknown"})
+        assert result == {}
+
+    @pytest.mark.anyio
+    async def test_dispatch_get_merges_results(self):
+        from app.services.experiment_service import _dispatch_get
+
+        with respx.mock:
+            respx.get("http://grenoble/experiments/1/script?status").mock(
+                return_value=httpx.Response(
+                    200, text='{"grenoble":{"status":"running"}}'
+                )
+            )
+            result = await _dispatch_get(
+                {"grenoble": "http://grenoble"},
+                "experiments/1/script?status",
+                {"grenoble"},
+            )
+        assert result["grenoble"]["status"] == "running"
+
+    @pytest.mark.anyio
+    async def test_dispatch_get_skips_unknown_site(self):
+        from app.services.experiment_service import _dispatch_get
+
+        result = await _dispatch_get({}, "path", {"unknown"})
+        assert result == {}
+
+
+class TestCreateExperimentSites:
+    def _nodes_by_na(self):
+        return {
+            "m3-1.grenoble.iot-lab.info": {"site": "grenoble"},
+            "m3-2.grenoble.iot-lab.info": {"site": "grenoble"},
+            "a8-1.paris.iot-lab.info": {"site": "paris"},
+        }
+
+    def test_groups_by_site(self):
+        exp = PhysicalNodesExperiment(
+            name="t",
+            duration=60,
+            nodes=["m3-1.grenoble.iot-lab.info", "a8-1.paris.iot-lab.info"],
+        )
+        sites = _create_experiment_sites(exp, "alice", self._nodes_by_na())
+        assert "grenoble" in sites
+        assert "paris" in sites
+
+    def test_firmware_associations_split_by_site(self):
+        exp = PhysicalNodesExperiment(
+            name="t",
+            duration=60,
+            nodes=["m3-1.grenoble.iot-lab.info", "a8-1.paris.iot-lab.info"],
+            firmwareassociations=[
+                FirmwareAssociation(
+                    firmwarename="fw.elf",
+                    nodes=["m3-1.grenoble.iot-lab.info", "a8-1.paris.iot-lab.info"],
+                )
+            ],
+        )
+        sites = _create_experiment_sites(exp, "alice", self._nodes_by_na())
+        grenoble_fw = sites["grenoble"].firmwareassociations
+        assert any(fa.firmwarename == "fw.elf" for fa in grenoble_fw)
+
+    def test_profile_associations_split_by_site(self):
+        exp = PhysicalNodesExperiment(
+            name="t",
+            duration=60,
+            nodes=["m3-1.grenoble.iot-lab.info"],
+            profileassociations=[
+                ProfileAssociation(
+                    profilename="p1",
+                    nodes=["m3-1.grenoble.iot-lab.info"],
+                )
+            ],
+        )
+        sites = _create_experiment_sites(exp, "alice", self._nodes_by_na())
+        pa = sites["grenoble"].profileassociations
+        assert any(p.profilename == "p1" for p in pa)
+
+    def test_script_associations_split_by_site(self):
+        exp = PhysicalNodesExperiment(
+            name="t",
+            duration=60,
+            nodes=["m3-1.grenoble.iot-lab.info"],
+            siteassociations=SiteAssociations(
+                script=[ScriptAssociation(scriptname="run.sh", sites=["grenoble"])]
+            ),
+        )
+        sites = _create_experiment_sites(exp, "alice", self._nodes_by_na())
+        sa = sites["grenoble"].siteassociations
+        assert sa is not None
+        assert any(s.scriptname == "run.sh" for s in (sa.script or []))
+
+    def test_script_config_associations_split_by_site(self):
+        exp = PhysicalNodesExperiment(
+            name="t",
+            duration=60,
+            nodes=["m3-1.grenoble.iot-lab.info"],
+            siteassociations=SiteAssociations(
+                script=[ScriptAssociation(scriptname="run.sh", sites=["grenoble"])],
+                scriptconfig=[
+                    ScriptConfigAssociation(
+                        scriptconfigname="cfg.json", sites=["grenoble"]
+                    )
+                ],
+            ),
+        )
+        sites = _create_experiment_sites(exp, "alice", self._nodes_by_na())
+        sa = sites["grenoble"].siteassociations
+        assert sa is not None
+        assert any(s.scriptconfigname == "cfg.json" for s in (sa.scriptconfig or []))
+
+    def test_node_not_in_map_skipped(self):
+        exp = PhysicalNodesExperiment(
+            name="t",
+            duration=60,
+            nodes=["m3-99.unknown.iot-lab.info"],
+        )
+        sites = _create_experiment_sites(exp, "alice", self._nodes_by_na())
+        assert sites == {}
+
+    def test_profile_with_inline_profile_data(self):
+        exp = PhysicalNodesExperiment(
+            name="t",
+            duration=60,
+            nodes=["m3-1.grenoble.iot-lab.info"],
+            profileassociations=[
+                ProfileAssociation(
+                    profilename="p1",
+                    nodes=["m3-1.grenoble.iot-lab.info"],
+                )
+            ],
+            profiles={"p1": {"profilename": "p1", "nodearch": "m3"}},
+        )
+        sites = _create_experiment_sites(exp, "alice", self._nodes_by_na())
+        assert "p1" in sites["grenoble"].profiles
+
+
+# ─── ExperimentService method tests ──────────────────────────────────────────
+
+
+@pytest.fixture
+def oar():
+    return AsyncMock()
+
+
+@pytest.fixture
+def svc_settings(tmp_path):
+    s = MagicMock()
+    s.experiments_home_path = str(tmp_path)
+    s.site_manager_map = {"grenoble": "http://grenoble.iot-lab.info"}
+    return s
+
+
+@pytest.fixture
+def svc(oar, svc_settings):
+    from app.services.experiment_service import ExperimentService
+
+    return ExperimentService(oar, svc_settings)
+
+
+def _make_job(user="alice", state="Running", nodes=None, exp_id=42):
+    from app.schemas.oar import JobDetails
+
+    job = JobDetails()
+    job.user = user
+    job.state = state
+    job.nodes = set(nodes or ["m3-1.grenoble.iot-lab.info"])
+    job.id = exp_id
+    return job
+
+
+def _write_exp_file(settings, user, exp_id, exp):
+    base = Path(settings.experiments_home_path) / user / str(exp_id)
+    base.mkdir(parents=True, exist_ok=True)
+    _write_experiment(base, exp_id, exp)
+    return base
+
+
+class TestGetExperiment:
+    async def test_returns_merged_data(self, svc, oar, svc_settings):
+        job = _make_job()
+        oar.get_job_details.return_value = job
+        exp = PhysicalNodesExperiment(
+            name="myexp", duration=60, nodes=["m3-1.grenoble.iot-lab.info"]
+        )
+        _write_exp_file(svc_settings, "alice", 42, exp)
+        result = await svc.get_experiment(42, "alice", admin=False)
+        assert result["name"] == "myexp"
+
+    async def test_non_owner_raises_permission_error(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(user="bob")
+        with pytest.raises(PermissionError, match="not authorized"):
+            await svc.get_experiment(42, "alice", admin=False)
+
+    async def test_admin_can_access_any(self, svc, oar, svc_settings):
+        job = _make_job(user="bob")
+        oar.get_job_details.return_value = job
+        exp = PhysicalNodesExperiment(name="x", duration=60)
+        _write_exp_file(svc_settings, "bob", 42, exp)
+        result = await svc.get_experiment(42, "alice", admin=True)
+        assert "name" in result
+
+
+class TestGetExperimentWstoken:
+    async def test_returns_token(self, svc, oar, svc_settings):
+        oar.get_job_details.return_value = _make_job()
+        exp_dir = Path(svc_settings.experiments_home_path) / "alice" / "42"
+        exp_dir.mkdir(parents=True, exist_ok=True)
+        _write_wstoken(exp_dir)
+        result = await svc.get_experiment_wstoken(42, "alice", admin=False)
+        assert result.token is not None
+
+    async def test_non_running_raises(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(state="Terminated")
+        with pytest.raises(ValueError, match="not allowed"):
+            await svc.get_experiment_wstoken(42, "alice", admin=False)
+
+    async def test_non_owner_raises(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(user="bob")
+        with pytest.raises(PermissionError):
+            await svc.get_experiment_wstoken(42, "alice", admin=False)
+
+
+class TestStopExperiment:
+    async def test_running_experiment_stopped(self, svc, oar):
+        oar.get_job_details.return_value = _make_job()
+        oar.stop_job.return_value = {"id": 42}
+        result = await svc.stop_experiment(42, "alice", admin=False)
+        assert result["id"] == 42
+
+    async def test_non_owner_raises_permission_error(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(user="bob")
+        with pytest.raises(PermissionError, match="not authorized"):
+            await svc.stop_experiment(42, "alice", admin=False)
+
+    async def test_terminated_state_raises(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(state="Terminated")
+        with pytest.raises(ValueError, match="not allowed"):
+            await svc.stop_experiment(42, "alice", admin=False)
+
+    async def test_waiting_state_allowed(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(state="Waiting")
+        oar.stop_job.return_value = {"id": 42}
+        result = await svc.stop_experiment(42, "alice", admin=False)
+        assert result["id"] == 42
+
+    async def test_admin_can_stop_any(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(user="bob")
+        oar.stop_job.return_value = {"id": 42}
+        result = await svc.stop_experiment(42, "admin", admin=True)
+        assert result["id"] == 42
+
+
+class TestGetExperimentDeployment:
+    async def test_returns_deployment_log(self, svc, oar, svc_settings):
+        oar.get_job_details.return_value = _make_job(state="Terminated")
+        exp_dir = Path(svc_settings.experiments_home_path) / "alice" / "42"
+        exp_dir.mkdir(parents=True, exist_ok=True)
+        _write_deployment(exp_dir, 42, {"grenoble": {"m3-1.grenoble.iot-lab.info": "OK"}})
+        result = await svc.get_experiment_deployment(42, "alice", admin=False)
+        assert "grenoble" in result
+
+    async def test_missing_log_falls_back_to_nodes(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(
+            state="Running", nodes=["m3-1.grenoble.iot-lab.info"]
+        )
+        result = await svc.get_experiment_deployment(42, "alice", admin=False)
+        assert "1" in result
+
+    async def test_non_owner_raises_permission_error(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(user="bob", state="Terminated")
+        with pytest.raises(PermissionError):
+            await svc.get_experiment_deployment(42, "alice", admin=False)
+
+    async def test_invalid_state_raises(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(state="Waiting")
+        with pytest.raises(ValueError, match="not allowed"):
+            await svc.get_experiment_deployment(42, "alice", admin=False)
+
+
+class TestGetExperimentNodes:
+    async def test_returns_node_properties(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(
+            nodes=["m3-1.grenoble.iot-lab.info"]
+        )
+        oar.get_nodes_properties_by_na.return_value = {
+            "m3-1.grenoble.iot-lab.info": {
+                "network_address": "m3-1.grenoble.iot-lab.info",
+                "site": "grenoble",
+            }
+        }
+        result = await svc.get_experiment_nodes(42, "alice", admin=False)
+        assert result[0]["network_address"] == "m3-1.grenoble.iot-lab.info"
+
+    async def test_non_owner_raises_permission_error(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(user="bob")
+        with pytest.raises(PermissionError):
+            await svc.get_experiment_nodes(42, "alice", admin=False)
+
+    async def test_node_not_in_map_skipped(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(
+            nodes=["m3-99.unknown.iot-lab.info"]
+        )
+        oar.get_nodes_properties_by_na.return_value = {}
+        result = await svc.get_experiment_nodes(42, "alice", admin=False)
+        assert result == []
+
+
+class TestGetExperimentArchive:
+    async def test_returns_archive_path(self, svc, oar, svc_settings):
+        oar.get_job_details.return_value = _make_job()
+        exp_dir = Path(svc_settings.experiments_home_path) / "alice" / "42"
+        exp_dir.mkdir(parents=True, exist_ok=True)
+        (exp_dir / "42.json").write_text("{}")
+        result = await svc.get_experiment_archive(42, "alice")
+        assert result.exists()
+
+    async def test_non_owner_raises_permission_error(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(user="bob")
+        with pytest.raises(PermissionError):
+            await svc.get_experiment_archive(42, "alice")
+
+
+class TestSubmitExperiment:
+    async def test_physical_experiment_submitted(self, svc, oar, svc_settings):
+        oar.check_job_resources_state.return_value = None
+        oar.submit_job.return_value = {"id": 99}
+        exp = PhysicalNodesExperiment(
+            name="myexp",
+            duration=60,
+            nodes=["m3-1.grenoble.iot-lab.info"],
+        )
+        result = await svc.submit_experiment(
+            exp.model_dump_json().encode(), {}, {}, "alice"
+        )
+        assert result == {"id": 99}
+
+    async def test_alias_experiment_submitted(self, svc, oar, svc_settings):
+        oar.submit_job.return_value = {"id": 55}
+        exp = AliasNodesExperiment(
+            name="alias",
+            duration=60,
+            nodes=[
+                AliasNodes(
+                    alias="1",
+                    nbnodes=1,
+                    properties=AliasProperties(
+                        archi="m3:at86rf231", site="grenoble", mobile=True
+                    ),
+                )
+            ],
+        )
+        result = await svc.submit_experiment(
+            exp.model_dump_json().encode(), {}, {}, "alice"
+        )
+        assert result == {"id": 55}
+
+    async def test_invalid_json_raises(self, svc, oar):
+        with pytest.raises(Exception):
+            await svc.submit_experiment(b"not-json", {}, {}, "alice")
+
+    async def test_files_written_to_exp_dir(self, svc, oar, svc_settings):
+        oar.check_job_resources_state.return_value = None
+        oar.submit_job.return_value = {"id": 77}
+        exp = PhysicalNodesExperiment(
+            name="t",
+            duration=60,
+            nodes=["m3-1.grenoble.iot-lab.info"],
+        )
+        fw_content = b"\x7fELF" + b"\x00" * 64
+        await svc.submit_experiment(
+            exp.model_dump_json().encode(),
+            {"fw.elf": fw_content},
+            {"run.sh": b"#!/bin/sh\n"},
+            "alice",
+        )
+        exp_dir = Path(svc_settings.experiments_home_path) / "alice" / "77"
+        assert (exp_dir / "fw.elf").exists()
+        assert (exp_dir / "run.sh").exists()
+
+
+class TestStartExperiment:
+    async def test_physical_experiment_dispatched(self, svc, oar, svc_settings):
+        job = _make_job(nodes=["m3-1.grenoble.iot-lab.info"])
+        oar.get_job_details.return_value = job
+        oar.get_nodes_properties_by_na.return_value = {
+            "m3-1.grenoble.iot-lab.info": {"site": "grenoble", "archi": "m3:at86rf231"}
+        }
+        exp = PhysicalNodesExperiment(
+            name="t", duration=60, nodes=["m3-1.grenoble.iot-lab.info"]
+        )
+        exp_dir = _write_exp_file(svc_settings, "alice", 42, exp)
+
+        with patch(
+            "app.services.experiment_service._dispatch_multipart",
+            new_callable=AsyncMock,
+        ) as mock_dispatch:
+            mock_dispatch.return_value = {
+                "grenoble": {"m3-1.grenoble.iot-lab.info": "OK"}
+            }
+            await svc.start_experiment(42)
+
+        mock_dispatch.assert_awaited_once()
+
+    async def test_alias_experiment_converted_to_physical(self, svc, oar, svc_settings):
+        job = _make_job(nodes=["m3-1.grenoble.iot-lab.info"])
+        oar.get_job_details.return_value = job
+        oar.get_nodes_properties_by_na.return_value = {
+            "m3-1.grenoble.iot-lab.info": {
+                "site": "grenoble",
+                "archi": "m3:at86rf231",
+                "network_address": "m3-1.grenoble.iot-lab.info",
+                "mobile": "0",
+            }
+        }
+        exp = AliasNodesExperiment(
+            name="alias",
+            duration=60,
+            nodes=[
+                AliasNodes(
+                    alias="1",
+                    nbnodes=1,
+                    properties=AliasProperties(
+                        archi="m3:at86rf231", site="grenoble", mobile=True
+                    ),
+                )
+            ],
+        )
+        exp_dir = _write_exp_file(svc_settings, "alice", 42, exp)
+
+        with patch(
+            "app.services.experiment_service._dispatch_multipart",
+            new_callable=AsyncMock,
+        ) as mock_dispatch:
+            mock_dispatch.return_value = {
+                "grenoble": {"m3-1.grenoble.iot-lab.info": "OK"}
+            }
+            await svc.start_experiment(42)
+
+        # The stored file should now be a PhysicalNodesExperiment
+        reloaded = _read_experiment(exp_dir, 42)
+        assert isinstance(reloaded, PhysicalNodesExperiment)
+
+
+class TestStartExperimentWithFiles:
+    async def test_firmware_and_script_included_in_dispatch(
+        self, svc, oar, svc_settings
+    ):
+        """Lines 380-394: firmware/script files present on disk are packaged."""
+        job = _make_job(nodes=["m3-1.grenoble.iot-lab.info"])
+        oar.get_job_details.return_value = job
+        oar.get_nodes_properties_by_na.return_value = {
+            "m3-1.grenoble.iot-lab.info": {"site": "grenoble", "archi": "m3:at86rf231"}
+        }
+        exp = PhysicalNodesExperiment(
+            name="t",
+            duration=60,
+            nodes=["m3-1.grenoble.iot-lab.info"],
+            firmwareassociations=[
+                FirmwareAssociation(
+                    firmwarename="fw.elf",
+                    nodes=["m3-1.grenoble.iot-lab.info"],
+                )
+            ],
+            siteassociations=SiteAssociations(
+                script=[ScriptAssociation(scriptname="run.sh", sites=["grenoble"])],
+                scriptconfig=[
+                    ScriptConfigAssociation(
+                        scriptconfigname="cfg.json", sites=["grenoble"]
+                    )
+                ],
+            ),
+        )
+        exp_dir = _write_exp_file(svc_settings, "alice", 42, exp)
+        (exp_dir / "fw.elf").write_bytes(b"\x7fELF" + b"\x00" * 64)
+        (exp_dir / "run.sh").write_bytes(b"#!/bin/sh\n")
+        (exp_dir / "cfg.json").write_bytes(b"{}")
+
+        captured: list = []
+
+        async def fake_dispatch(site_map, path, site_files, params=None):
+            captured.append(site_files)
+            return {"grenoble": {"m3-1.grenoble.iot-lab.info": "OK"}}
+
+        with patch(
+            "app.services.experiment_service._dispatch_multipart",
+            side_effect=fake_dispatch,
+        ):
+            await svc.start_experiment(42)
+
+        files_for_grenoble = {name for name, _, _ in captured[0]["grenoble"]}
+        assert "fw.elf" in files_for_grenoble
+        assert "run.sh" in files_for_grenoble
+        assert "cfg.json" in files_for_grenoble
+
+
+class TestStopExperimentSites:
+    async def test_dispatches_delete(self, svc, oar, svc_settings):
+        job = _make_job(nodes=["m3-1.grenoble.iot-lab.info"])
+        oar.get_job_details.return_value = job
+        exp_dir = Path(svc_settings.experiments_home_path) / "alice" / "42"
+        exp_dir.mkdir(parents=True, exist_ok=True)
+        _write_wstoken(exp_dir)
+
+        with patch(
+            "app.services.experiment_service._dispatch_delete",
+            new_callable=AsyncMock,
+        ) as mock_delete:
+            mock_delete.return_value = {}
+            await svc.stop_experiment_sites(42)
+
+        mock_delete.assert_awaited_once()
+        assert not (exp_dir / "wstoken.json").exists()
+
+
+class TestReloadExperiment:
+    async def test_reloads_and_submits(self, svc, oar, svc_settings):
+        oar.get_job_details.return_value = _make_job(state="Terminated")
+        oar.submit_job.return_value = {"id": 88}
+        exp = PhysicalNodesExperiment(
+            name="t", duration=60, nodes=["m3-1.grenoble.iot-lab.info"]
+        )
+        _write_exp_file(svc_settings, "alice", 42, exp)
+        result = await svc.reload_experiment(42, "alice", {})
+        assert result == {"id": 88}
+
+    async def test_non_owner_raises_permission_error(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(user="bob", state="Terminated")
+        with pytest.raises(PermissionError):
+            await svc.reload_experiment(42, "alice", {})
+
+    async def test_invalid_state_raises(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(state="Running")
+        with pytest.raises(ValueError, match="not allowed"):
+            await svc.reload_experiment(42, "alice", {})
+
+    async def test_duration_override_applied(self, svc, oar, svc_settings):
+        oar.get_job_details.return_value = _make_job(state="Stopped")
+        oar.submit_job.return_value = {"id": 89}
+        exp = PhysicalNodesExperiment(
+            name="t", duration=60, nodes=["m3-1.grenoble.iot-lab.info"]
+        )
+        _write_exp_file(svc_settings, "alice", 42, exp)
+        await svc.reload_experiment(42, "alice", {"duration": "120"})
+        call_exp = oar.submit_job.call_args[0][0]
+        assert call_exp.duration == 120
+
+    async def test_script_and_config_files_copied(self, svc, oar, svc_settings):
+        oar.get_job_details.return_value = _make_job(state="Terminated")
+        oar.submit_job.return_value = {"id": 91}
+        exp = PhysicalNodesExperiment(
+            name="t",
+            duration=60,
+            nodes=["m3-1.grenoble.iot-lab.info"],
+            siteassociations=SiteAssociations(
+                script=[ScriptAssociation(scriptname="run.sh", sites=["grenoble"])],
+                scriptconfig=[
+                    ScriptConfigAssociation(
+                        scriptconfigname="cfg.json", sites=["grenoble"]
+                    )
+                ],
+            ),
+        )
+        exp_dir = _write_exp_file(svc_settings, "alice", 42, exp)
+        (exp_dir / "run.sh").write_bytes(b"#!/bin/sh\n")
+        (exp_dir / "cfg.json").write_bytes(b"{}")
+        await svc.reload_experiment(42, "alice", {})
+        new_dir = Path(svc_settings.experiments_home_path) / "alice" / "91"
+        assert (new_dir / "run.sh").exists()
+        assert (new_dir / "cfg.json").exists()
+
+    async def test_firmware_files_copied(self, svc, oar, svc_settings):
+        oar.get_job_details.return_value = _make_job(state="Terminated")
+        oar.submit_job.return_value = {"id": 90}
+        exp = PhysicalNodesExperiment(
+            name="t",
+            duration=60,
+            nodes=["m3-1.grenoble.iot-lab.info"],
+            firmwareassociations=[
+                FirmwareAssociation(
+                    firmwarename="fw.elf",
+                    nodes=["m3-1.grenoble.iot-lab.info"],
+                )
+            ],
+        )
+        exp_dir = _write_exp_file(svc_settings, "alice", 42, exp)
+        (exp_dir / "fw.elf").write_bytes(b"\x7fELF" + b"\x00" * 64)
+        await svc.reload_experiment(42, "alice", {})
+        new_dir = Path(svc_settings.experiments_home_path) / "alice" / "90"
+        assert (new_dir / "fw.elf").exists()
+
+
+class TestRunExperimentScripts:
+    async def test_dispatches_script(self, svc, oar, svc_settings):
+        import json
+
+        oar.get_job_details.return_value = _make_job(
+            nodes=["m3-1.grenoble.iot-lab.info"]
+        )
+        sa = SiteAssociations(
+            script=[ScriptAssociation(scriptname="run.sh", sites=["grenoble"])]
+        )
+
+        with patch(
+            "app.services.experiment_service._dispatch_multipart",
+            new_callable=AsyncMock,
+        ) as mock_dispatch:
+            mock_dispatch.return_value = {"grenoble": {"status": "OK"}}
+            result = await svc.run_experiment_scripts(
+                42,
+                sa.model_dump_json().encode(),
+                {"run.sh": b"#!/bin/sh\n"},
+                "alice",
+            )
+
+        mock_dispatch.assert_awaited_once()
+        assert result == {"grenoble": {"status": "OK"}}
+
+    async def test_non_owner_raises_permission_error(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(user="bob")
+        sa = SiteAssociations(
+            script=[ScriptAssociation(scriptname="run.sh", sites=["grenoble"])]
+        )
+        with pytest.raises(PermissionError):
+            await svc.run_experiment_scripts(
+                42, sa.model_dump_json().encode(), {}, "alice"
+            )
+
+    async def test_non_running_raises(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(state="Terminated")
+        sa = SiteAssociations(
+            script=[ScriptAssociation(scriptname="run.sh", sites=["grenoble"])]
+        )
+        with pytest.raises(ValueError, match="not allowed"):
+            await svc.run_experiment_scripts(
+                42, sa.model_dump_json().encode(), {}, "alice"
+            )
+
+    async def test_with_script_config(self, svc, oar, svc_settings):
+        oar.get_job_details.return_value = _make_job(
+            nodes=["m3-1.grenoble.iot-lab.info"]
+        )
+        sa = SiteAssociations(
+            script=[ScriptAssociation(scriptname="run.sh", sites=["grenoble"])],
+            scriptconfig=[
+                ScriptConfigAssociation(scriptconfigname="cfg.json", sites=["grenoble"])
+            ],
+        )
+        with patch(
+            "app.services.experiment_service._dispatch_multipart",
+            new_callable=AsyncMock,
+        ) as mock_dispatch:
+            mock_dispatch.return_value = {}
+            await svc.run_experiment_scripts(
+                42,
+                sa.model_dump_json().encode(),
+                {"run.sh": b"#!/bin/sh\n", "cfg.json": b"{}"},
+                "alice",
+            )
+        mock_dispatch.assert_awaited_once()
+
+
+class TestKillExperimentScripts:
+    async def test_dispatches_put(self, svc, oar):
+        oar.get_job_details.return_value = _make_job()
+        with patch(
+            "app.services.experiment_service._dispatch_put",
+            new_callable=AsyncMock,
+        ) as mock_put:
+            mock_put.return_value = {"grenoble": {"status": "OK"}}
+            result = await svc.kill_experiment_scripts(42, ["grenoble"], "alice")
+        mock_put.assert_awaited_once()
+        assert result == {"grenoble": {"status": "OK"}}
+
+    async def test_non_owner_raises(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(user="bob")
+        with pytest.raises(PermissionError):
+            await svc.kill_experiment_scripts(42, ["grenoble"], "alice")
+
+    async def test_non_running_raises(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(state="Waiting")
+        with pytest.raises(ValueError, match="not allowed"):
+            await svc.kill_experiment_scripts(42, ["grenoble"], "alice")
+
+
+class TestGetExperimentScriptsStatus:
+    async def test_dispatches_get(self, svc, oar):
+        oar.get_job_details.return_value = _make_job()
+        with patch(
+            "app.services.experiment_service._dispatch_get",
+            new_callable=AsyncMock,
+        ) as mock_get:
+            mock_get.return_value = {"grenoble": {"status": "running"}}
+            result = await svc.get_experiment_scripts_status(42, ["grenoble"], "alice")
+        mock_get.assert_awaited_once()
+        assert result == {"grenoble": {"status": "running"}}
+
+    async def test_non_owner_raises(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(user="bob")
+        with pytest.raises(PermissionError):
+            await svc.get_experiment_scripts_status(42, ["grenoble"], "alice")
+
+    async def test_non_running_raises(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(state="Terminated")
+        with pytest.raises(ValueError, match="not allowed"):
+            await svc.get_experiment_scripts_status(42, ["grenoble"], "alice")

@@ -1,0 +1,26 @@
+services:
+  testbed-manager:
+    build: .
+    image: iot-lab/testbed-manager:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8081:8081"
+    env_file:
+      - .env
+    volumes:
+      # Experiment home, profiles, and firmwares must match the paths in .env
+      - experiments:/iotlab/users
+      - profiles:/iotlab/profiles
+      - firmwares:/iotlab/firmwares
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8081/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  experiments:
+  profiles:
+  firmwares:

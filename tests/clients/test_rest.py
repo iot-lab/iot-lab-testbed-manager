@@ -1,0 +1,143 @@
+"""Tests for RestClient."""
+
+import pytest
+
+from app.clients.rest_client import RestClient, RestClientError
+
+
+class TestRestClient:
+    @pytest.mark.anyio
+    async def test_get_success(self):
+        import httpx
+        import respx
+
+        with respx.mock:
+            respx.get("http://oar/api/items").mock(
+                return_value=httpx.Response(200, text='{"items":[]}')
+            )
+            client = RestClient("http://oar/api")
+            result = await client.get("items")
+            assert result == '{"items":[]}'
+
+    @pytest.mark.anyio
+    async def test_get_failure_raises(self):
+        import httpx
+        import respx
+
+        with respx.mock:
+            respx.get("http://oar/api/bad").mock(
+                return_value=httpx.Response(404, text="Not Found")
+            )
+            client = RestClient("http://oar/api")
+            with pytest.raises(RestClientError):
+                await client.get("bad")
+
+    @pytest.mark.anyio
+    async def test_post_success(self):
+        import httpx
+        import respx
+
+        with respx.mock:
+            respx.post("http://oar/api/jobs").mock(
+                return_value=httpx.Response(201, text='{"id":42}')
+            )
+            client = RestClient("http://oar/api")
+            result = await client.post("jobs", '{"resource":"node"}')
+            assert result == '{"id":42}'
+
+    @pytest.mark.anyio
+    async def test_post_failure_raises(self):
+        import httpx
+        import respx
+
+        with respx.mock:
+            respx.post("http://oar/api/jobs").mock(
+                return_value=httpx.Response(500, text="error")
+            )
+            client = RestClient("http://oar/api")
+            with pytest.raises(RestClientError):
+                await client.post("jobs", "{}")
+
+    @pytest.mark.anyio
+    async def test_put_success(self):
+        import httpx
+        import respx
+
+        with respx.mock:
+            respx.put("http://oar/api/resources").mock(
+                return_value=httpx.Response(202, text="ok")
+            )
+            client = RestClient("http://oar/api")
+            result = await client.put("resources")
+            assert result == "ok"
+
+    @pytest.mark.anyio
+    async def test_put_failure_raises(self):
+        import httpx
+        import respx
+
+        with respx.mock:
+            respx.put("http://oar/api/resources").mock(
+                return_value=httpx.Response(500, text="err")
+            )
+            client = RestClient("http://oar/api")
+            with pytest.raises(RestClientError):
+                await client.put("resources")
+
+    @pytest.mark.anyio
+    async def test_delete_success(self):
+        import httpx
+        import respx
+
+        with respx.mock:
+            respx.delete("http://oar/api/jobs/1.json").mock(
+                return_value=httpx.Response(200, text='{"id":1}')
+            )
+            client = RestClient("http://oar/api")
+            result = await client.delete("jobs/1.json")
+            assert '"id"' in result
+
+    @pytest.mark.anyio
+    async def test_delete_failure_raises(self):
+        import httpx
+        import respx
+
+        with respx.mock:
+            respx.delete("http://oar/api/jobs/99.json").mock(
+                return_value=httpx.Response(404, text="not found")
+            )
+            client = RestClient("http://oar/api")
+            with pytest.raises(RestClientError):
+                await client.delete("jobs/99.json")
+
+    @pytest.mark.anyio
+    async def test_post_multipart_success(self):
+        import httpx
+        import respx
+
+        with respx.mock:
+            respx.post("http://oar/api/upload").mock(
+                return_value=httpx.Response(200, text='{"ok":true}')
+            )
+            client = RestClient("http://oar/api")
+            result = await client.post_multipart(
+                "upload",
+                [("file.bin", b"\x7fELF", "application/octet-stream")],
+            )
+            assert '"ok"' in result
+
+    @pytest.mark.anyio
+    async def test_post_multipart_failure_raises(self):
+        import httpx
+        import respx
+
+        with respx.mock:
+            respx.post("http://oar/api/upload").mock(
+                return_value=httpx.Response(500, text="server error")
+            )
+            client = RestClient("http://oar/api")
+            with pytest.raises(RestClientError):
+                await client.post_multipart(
+                    "upload",
+                    [("file.bin", b"\x7fELF", "application/octet-stream")],
+                )

@@ -1,0 +1,202 @@
+"""Tests for nodes schemas: range string, NodesArchi, NodesSite, NodesSites, AliasNodes."""
+
+import pytest
+
+from app.schemas.node import AliasNodes, AliasProperties
+from app.schemas.nodes import NodesSites, _node_ids_to_range_string
+
+
+class TestNodeIdsToRangeString:
+    def test_empty(self):
+        assert _node_ids_to_range_string([]) == ""
+
+    def test_single(self):
+        assert _node_ids_to_range_string([5]) == "5"
+
+    def test_contiguous(self):
+        assert _node_ids_to_range_string([1, 2, 3]) == "1-3"
+
+    def test_non_contiguous(self):
+        assert _node_ids_to_range_string([1, 3, 5]) == "1+3+5"
+
+    def test_mixed(self):
+        assert _node_ids_to_range_string([1, 2, 3, 5]) == "1-3+5"
+
+
+class TestNodesArchi:
+    def _resources(self):
+        from app.schemas.oar import Resource
+
+        return [
+            Resource(network_address="m3-1.grenoble.iot-lab.info", state="Alive"),
+            Resource(network_address="m3-2.grenoble.iot-lab.info", state="Alive"),
+            Resource(network_address="m3-3.grenoble.iot-lab.info", state="Busy"),
+        ]
+
+    def test_groups_by_state(self):
+        from app.schemas.nodes import NodesArchi
+
+        na = NodesArchi.from_resources("m3", self._resources())
+        states = {s.state: s.ids for s in na.states}
+        assert "Alive" in states
+        assert "Busy" in states
+
+    def test_contiguous_ids_compressed(self):
+        from app.schemas.nodes import NodesArchi
+
+        na = NodesArchi.from_resources("m3", self._resources())
+        alive = next(s for s in na.states if s.state == "Alive")
+        assert alive.ids == "1-2"
+
+    def test_invalid_address_skipped(self):
+        from app.schemas.nodes import NodesArchi
+        from app.schemas.oar import Resource
+
+        resources = [Resource(network_address="m3-bad.grenoble.iot-lab.info", state="Alive")]
+        na = NodesArchi.from_resources("m3", resources)
+        assert na.states == []
+
+    def test_missing_state_skipped(self):
+        from app.schemas.nodes import NodesArchi
+        from app.schemas.oar import Resource
+
+        resources = [Resource(network_address="m3-1.grenoble.iot-lab.info")]
+        na = NodesArchi.from_resources("m3", resources)
+        assert na.states == []
+
+
+class TestNodesSite:
+    def _resources(self):
+        from app.schemas.oar import Resource
+
+        return [
+            Resource(
+                network_address="m3-1.grenoble.iot-lab.info",
+                archi="m3:at86rf231",
+                state="Alive",
+            ),
+            Resource(
+                network_address="a8-1.grenoble.iot-lab.info",
+                archi="a8:at86rf231",
+                state="Alive",
+            ),
+        ]
+
+    def test_groups_by_archi(self):
+        from app.schemas.nodes import NodesSite
+
+        ns = NodesSite.from_resources("grenoble", self._resources())
+        archi_names = {a.archi for a in ns.archis}
+        assert "m3:at86rf231" in archi_names
+        assert "a8:at86rf231" in archi_names
+
+    def test_resource_without_archi_skipped(self):
+        from app.schemas.nodes import NodesSite
+        from app.schemas.oar import Resource
+
+        resources = [Resource(network_address="m3-1.grenoble.iot-lab.info", state="Alive")]
+        ns = NodesSite.from_resources("grenoble", resources)
+        assert ns.archis == []
+
+
+class TestNodesSites:
+    def test_groups_by_site(self):
+        from app.schemas.oar import Resource
+
+        resources = [
+            Resource(
+                network_address="m3-1.grenoble.iot-lab.info",
+                archi="m3:at86rf231",
+                state="Alive",
+                site="grenoble",
+            ),
+            Resource(
+                network_address="m3-1.paris.iot-lab.info",
+                archi="m3:at86rf231",
+                state="Alive",
+                site="paris",
+            ),
+        ]
+        ns = NodesSites.from_resources(resources)
+        site_names = {s.site for s in ns.items}
+        assert "grenoble" in site_names
+        assert "paris" in site_names
+
+    def test_resource_without_site_skipped(self):
+        from app.schemas.oar import Resource
+
+        resources = [
+            Resource(
+                network_address="m3-1.grenoble.iot-lab.info",
+                archi="m3:at86rf231",
+                state="Alive",
+            )
+        ]
+        ns = NodesSites.from_resources(resources)
+        assert ns.items == []
+
+
+class TestAliasNodesHelpers:
+    def test_get_alias_properties_full(self):
+        node = AliasNodes(
+            alias="1",
+            nbnodes=1,
+            properties=AliasProperties(archi="m3:at86rf231", site="grenoble", mobile=True),
+        )
+        props = node.get_alias_properties()
+        assert props["site"] == "grenoble"
+        assert props["mobile"] == "1"
+
+    def test_get_alias_properties_no_properties(self):
+        node = AliasNodes(alias="1", nbnodes=1)
+        assert node.get_alias_properties() == {}
+
+    def test_get_nodes_string_no_clustersize(self):
+        node = AliasNodes(
+            alias="1",
+            nbnodes=2,
+            properties=AliasProperties(archi="m3:at86rf231", site="grenoble", mobile=False),
+        )
+        s = node.get_nodes_string()
+        assert "nodes=2" in s
+        assert "cluster" not in s
+
+    def test_get_nodes_string_with_clustersize(self):
+        node = AliasNodes(
+            alias="1",
+            nbnodes=2,
+            properties=AliasProperties(archi="m3:at86rf231", site="grenoble", mobile=False),
+        )
+        s = node.get_nodes_string(clustersize=8)
+        assert "cluster_8=1" in s
+
+    def test_get_nodes_string_no_properties(self):
+        node = AliasNodes(alias="1", nbnodes=1)
+        s = node.get_nodes_string()
+        assert "nodes=1" in s
+
+
+class TestAliasPropertiesArchi:
+    def test_valid_archi_string(self):
+        from app.schemas.common import ArchiRadio
+
+        p = AliasProperties(archi="m3:at86rf231", site="grenoble")
+        assert p.archi == ArchiRadio.m3_at86rf231
+
+    def test_valid_archi_samr21(self):
+        from app.schemas.common import ArchiRadio
+
+        p = AliasProperties(archi="samr21:at86rf233", site="grenoble")
+        assert p.archi == ArchiRadio.samr21_at86rf233
+
+    def test_invalid_archi_wsn430(self):
+        with pytest.raises(ValueError):
+            AliasProperties(archi="wsn430:cc1101", site="grenoble")
+
+    def test_invalid_archi_unknown(self):
+        with pytest.raises(ValueError):
+            AliasProperties(archi="bogus:radio", site="grenoble")
+
+    def test_archi_none_is_ok(self):
+        p = AliasProperties(site="grenoble")
+        assert p.archi is None

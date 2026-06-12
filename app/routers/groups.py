@@ -1,0 +1,58 @@
+"""Groups router — group CRUD (path prefix /groups)."""
+
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, status
+
+from app.core.deps import get_users_service
+from app.core.security import get_admin_user
+from app.schemas.user import Group, User
+from app.services.users_service import UsersService
+
+router = APIRouter(prefix="/groups", tags=["groups"])
+logger = logging.getLogger(__name__)
+
+
+def _err(exc: Exception) -> HTTPException:
+    if isinstance(exc, ValueError):
+        return HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    if isinstance(exc, FileNotFoundError):
+        return HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
+    return HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))
+
+
+@router.get("")
+async def get_groups(
+    admin_user: User = Depends(get_admin_user),
+    service: UsersService = Depends(get_users_service),
+):
+    try:
+        groups = service.get_groups()
+        return {"items": [g.model_dump() for g in groups]}
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.post("")
+async def create_group(
+    group: Group,
+    admin_user: User = Depends(get_admin_user),
+    service: UsersService = Depends(get_users_service),
+):
+    try:
+        created = service.create_group(group)
+        return created.model_dump()
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.delete("/{name}")
+async def delete_group(
+    name: str,
+    admin_user: User = Depends(get_admin_user),
+    service: UsersService = Depends(get_users_service),
+):
+    try:
+        service.delete_group(Group(name=name))
+    except Exception as exc:
+        raise _err(exc)

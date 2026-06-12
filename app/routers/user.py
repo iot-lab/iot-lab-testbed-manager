@@ -1,0 +1,113 @@
+"""User router — self-service operations (path prefix /user)."""
+
+import logging
+
+from fastapi import APIRouter, Body, Depends, HTTPException, status
+
+from app.core.deps import get_users_service
+from app.core.security import get_current_user
+from app.schemas.user import NewPassword, User
+from app.services.users_service import UsersService
+
+router = APIRouter(prefix="/user", tags=["user"])
+logger = logging.getLogger(__name__)
+
+
+def _err(exc: Exception) -> HTTPException:
+    if isinstance(exc, PermissionError):
+        return HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc))
+    if isinstance(exc, (ValueError, IndexError)):
+        return HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    if isinstance(exc, FileNotFoundError):
+        return HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
+    return HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))
+
+
+@router.get("/keys")
+async def get_ssh_keys(
+    current_user: User = Depends(get_current_user),
+    service: UsersService = Depends(get_users_service),
+):
+    try:
+        user = service.get_ssh_keys(current_user.login or "")
+        return user.model_dump(exclude_none=True)
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.post("/keys")
+async def set_ssh_keys(
+    body: dict = Body(...),
+    current_user: User = Depends(get_current_user),
+    service: UsersService = Depends(get_users_service),
+):
+    try:
+        user = User(login=current_user.login, sshkeys=body.get("sshkeys", []))
+        service.set_ssh_keys(user)
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.delete("/keys/{key_id}")
+async def delete_ssh_key(
+    key_id: int,
+    current_user: User = Depends(get_current_user),
+    service: UsersService = Depends(get_users_service),
+):
+    try:
+        service.delete_ssh_key(current_user.login or "", key_id)
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.get("")
+async def get_user(
+    current_user: User = Depends(get_current_user),
+    service: UsersService = Depends(get_users_service),
+):
+    try:
+        user = service.get_user(current_user.login or "")
+        return user.model_dump(exclude_none=True)
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.put("/password")
+async def update_password(
+    body: NewPassword,
+    current_user: User = Depends(get_current_user),
+    service: UsersService = Depends(get_users_service),
+):
+    try:
+        service.set_password(
+            current_user.login or "",
+            body.old_password,
+            body.new_password,
+            body.confirm_new_password,
+        )
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.put("")
+async def modify_user(
+    user: User,
+    current_user: User = Depends(get_current_user),
+    service: UsersService = Depends(get_users_service),
+):
+    try:
+        user.login = current_user.login
+        await service.modify_user(user)
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.delete("")
+async def delete_user(
+    current_user: User = Depends(get_current_user),
+    service: UsersService = Depends(get_users_service),
+):
+    try:
+        await service.delete_user(current_user, admin=False, mailing_list=True)
+    except Exception as exc:
+        raise _err(exc)
