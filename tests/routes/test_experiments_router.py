@@ -102,6 +102,23 @@ class TestGetExperiments:
         r = as_user.get("/experiments")
         assert r.status_code == 500
 
+    def test_stopped_state_mapped_to_error(self, as_user):
+        svc = AsyncMock()
+        svc.get_user_experiments.return_value = []
+        app.dependency_overrides[get_experiments_service] = lambda: svc
+        r = as_user.get("/experiments", params={"state": "Stopped"})
+        assert r.status_code == 200
+        # The OAR query must include Error so user-stopped jobs are returned.
+        assert svc.get_user_experiments.await_args.args[1] == "Stopped,Error"
+
+    def test_state_without_stopped_unchanged(self, as_user):
+        svc = AsyncMock()
+        svc.get_user_experiments.return_value = []
+        app.dependency_overrides[get_experiments_service] = lambda: svc
+        r = as_user.get("/experiments", params={"state": "Running"})
+        assert r.status_code == 200
+        assert svc.get_user_experiments.await_args.args[1] == "Running"
+
 
 class TestGetExperimentsTotal:
     def test_500_on_exception(self, as_user):

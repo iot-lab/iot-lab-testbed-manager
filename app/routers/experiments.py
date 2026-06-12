@@ -31,6 +31,13 @@ def _err(exc: Exception) -> HTTPException:
     return HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))
 
 
+def _map_state(state: str) -> str:
+    """OAR stores a user-stopped job as Error; map the public Stopped filter."""
+    if "Stopped" in state and "Error" not in state:
+        return state + ",Error"
+    return state
+
+
 async def _parse_multipart(request: Request) -> dict[str, bytes]:
     """Return field_name → raw bytes for all multipart/form parts."""
     form = await request.form()
@@ -110,7 +117,9 @@ async def get_all_experiments(
             status.HTTP_400_BAD_REQUEST, detail="Limit value is out of range"
         )
     try:
-        jobs = await service.get_experiments(state, limit, offset, include_nodes=False)
+        jobs = await service.get_experiments(
+            _map_state(state), limit, offset, include_nodes=False
+        )
         return {"items": [j.model_dump(exclude_none=True) for j in jobs]}
     except Exception as exc:
         raise _err(exc)
@@ -126,7 +135,9 @@ async def get_user_experiments(
     service: ExperimentsService = Depends(get_experiments_service),
 ):
     try:
-        jobs = await service.get_user_experiments(user, state, limit, offset)
+        jobs = await service.get_user_experiments(
+            user, _map_state(state), limit, offset
+        )
         return {"items": [j.model_dump(exclude_none=True) for j in jobs]}
     except Exception as exc:
         raise _err(exc)
@@ -142,7 +153,7 @@ async def get_experiments(
 ):
     try:
         jobs = await service.get_user_experiments(
-            current_user.login or "", state, limit, offset
+            current_user.login or "", _map_state(state), limit, offset
         )
         return {"items": [j.model_dump(exclude_none=True) for j in jobs]}
     except Exception as exc:
