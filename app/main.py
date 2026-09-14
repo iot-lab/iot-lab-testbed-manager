@@ -10,6 +10,7 @@ from app.clients.oar_client import OarClient
 from app.clients.postgres_client import close_pools
 from app.clients.rest_client import close_clients
 from app.core.config import get_settings
+from app.core.logging import configure_logging
 from app.core.node_cache import get_node_cache, refresh_loop
 from app.core.scheduler import (
     daily_task,
@@ -30,8 +31,9 @@ from app.routers import (
     users,
 )
 
-logger = logging.getLogger(__name__)
 settings = get_settings()
+configure_logging(settings.log_level)
+logger = logging.getLogger(__name__)
 
 
 @contextlib.asynccontextmanager

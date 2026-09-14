@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     # Server
     api_port: int = 8081
     api_prefix: str = "/api"
+    # Level of the application loggers (uvicorn's stay at INFO)
+    log_level: str = "INFO"
 
     # How often the cached testbed inventory (node properties) is refreshed.
     node_cache_ttl_seconds: int = 600
