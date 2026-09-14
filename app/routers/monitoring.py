@@ -43,7 +43,8 @@ async def get_profiles(
 ):
     try:
         profiles = service.get_profiles(current_user.login or "", archi)
-        return {"items": [p.model_dump(exclude_none=True) for p in profiles]}
+        # Bare array, as the Java service returned and the webportal expects
+        return [p.model_dump(exclude_none=True) for p in profiles]
     except Exception as exc:
         raise _err(exc)
 

@@ -28,7 +28,8 @@ async def get_groups(
 ):
     try:
         groups = service.get_groups()
-        return {"items": [g.model_dump() for g in groups]}
+        # Bare array, as the Java service returned and the webportal expects
+        return [g.model_dump() for g in groups]
     except Exception as exc:
         raise _err(exc)
 

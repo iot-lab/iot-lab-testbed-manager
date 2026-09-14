@@ -34,7 +34,8 @@ async def get_users(
 ):
     try:
         users = service.get_users(status, group, search)
-        return {"items": [u.model_dump(exclude_none=True) for u in users]}
+        # Bare array, as the Java service returned and the webportal expects
+        return [u.model_dump(exclude_none=True) for u in users]
     except Exception as exc:
         raise _err(exc)
 

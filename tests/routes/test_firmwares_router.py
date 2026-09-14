@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.core.deps import get_firmware_service
 from app.core.security import get_current_user
 from app.main import app
+from app.schemas.common import ResourceType
 from app.schemas.firmware import Firmware
 from app.schemas.user import User
 
@@ -246,3 +247,17 @@ class TestDeleteFirmware:
         app.dependency_overrides[get_firmware_service] = lambda: svc
         r = as_user.delete("/firmwares/test")
         assert r.status_code == 500
+
+
+class TestListShape:
+    def test_list_is_bare_array(self, as_user):
+        """The webportal reads the list directly (no items wrapper), like Java."""
+        svc = MagicMock()
+        svc.get_firmwares.return_value = [
+            Firmware(name="fw", filename="fw.elf", type=ResourceType.userdefined)
+        ]
+        app.dependency_overrides[get_firmware_service] = lambda: svc
+        r = as_user.get("/firmwares")
+        assert r.status_code == 200
+        assert isinstance(r.json(), list)
+        assert r.json()[0]["name"] == "fw"

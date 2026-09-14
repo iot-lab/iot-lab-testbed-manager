@@ -237,7 +237,7 @@ def test_get_firmwares(as_user):
     app.dependency_overrides[get_firmware_service] = lambda: svc
     r = as_user.get("/firmwares")
     assert r.status_code == 200
-    assert r.json() == {"items": []}
+    assert r.json() == []
 
 
 def test_delete_firmware(as_user):
@@ -270,7 +270,7 @@ def test_get_profiles(as_user):
     app.dependency_overrides[get_profiles_service] = lambda: svc
     r = as_user.get("/monitoring")
     assert r.status_code == 200
-    assert r.json() == {"items": []}
+    assert r.json() == []
 
 
 def test_delete_profile_not_found(as_user):
@@ -300,7 +300,7 @@ def test_get_users(as_admin):
     app.dependency_overrides[get_users_service] = lambda: svc
     r = as_admin.get("/users")
     assert r.status_code == 200
-    assert r.json() == {"items": []}
+    assert r.json() == []
 
 
 def test_get_user_by_login(as_admin):
@@ -408,7 +408,7 @@ def test_get_groups(as_admin):
     app.dependency_overrides[get_users_service] = lambda: svc
     r = as_admin.get("/groups")
     assert r.status_code == 200
-    assert r.json() == {"items": []}
+    assert r.json() == []
 
 
 # ─── drawgantt ─────────────────────────────────────────────────────────────────

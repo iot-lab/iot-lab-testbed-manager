@@ -105,7 +105,8 @@ async def get_firmwares(
 ):
     try:
         fws = service.get_firmwares(current_user.login or "", type, archi)
-        return {"items": [fw.model_dump(exclude_none=True) for fw in fws]}
+        # Bare array, as the Java service returned and the webportal expects
+        return [fw.model_dump(exclude_none=True) for fw in fws]
     except Exception as exc:
         raise _err(exc)
 
