@@ -32,3 +32,11 @@ class TestFirmware:
     def test_missing_type_raises(self):
         with pytest.raises(ValueError, match="Invalid firmware type"):
             Firmware(name="test", filename="test.elf").validate_fields()
+
+
+class TestFirmwareArchi:
+    def test_accepts_archi_outside_enum(self):
+        fw = Firmware.model_validate_json(
+            '{"name": "fw", "filename": "fw.elf", "archi": "zigduino"}'
+        )
+        assert fw.archi == "zigduino"
