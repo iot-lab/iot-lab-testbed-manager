@@ -72,7 +72,7 @@ class TestOarHelpers:
             "scheduled_start": 2000,
             "wanted_resources": "",
         }
-        job = _build_job_details(item, api_time=5000, include_nodes=False)
+        job = _build_job_details(item, api_time=5000, by_id=None)
         assert job.id == 1
         assert job.user == "alice"
         assert job.state == "Running"
@@ -92,7 +92,7 @@ class TestOarHelpers:
             "scheduled_start": 200,
             "wanted_resources": "",
         }
-        job = _build_job_details(item, api_time=600, include_nodes=False)
+        job = _build_job_details(item, api_time=600, by_id=None)
         assert job.effective_duration == (500 - 200) // 60
 
     def test_build_job_details_error_mapped_to_stopped(self):
@@ -109,7 +109,7 @@ class TestOarHelpers:
             "wanted_resources": "",
             "scheduled_start": 0,
         }
-        job = _build_job_details(item, api_time=0, include_nodes=False)
+        job = _build_job_details(item, api_time=0, by_id=None)
         assert job.state == "Stopped"
 
     def test_build_job_details_waiting_zero_duration(self):
@@ -126,7 +126,7 @@ class TestOarHelpers:
             "wanted_resources": "",
             "scheduled_start": 0,
         }
-        job = _build_job_details(item, api_time=200, include_nodes=False)
+        job = _build_job_details(item, api_time=200, by_id=None)
         assert job.effective_duration == 0
 
     def test_build_job_details_include_nodes(self):
@@ -139,16 +139,39 @@ class TestOarHelpers:
             "start_time": 0,
             "stop_time": 0,
             "command": "/bin/sleep 0",
-            "resources": [
-                {"id": "m3-1.grenoble.iot-lab.info"},
-                {"id": "m3-2.grenoble.iot-lab.info"},
-            ],
+            "resources": [{"id": 1}, {"id": 2}, {"id": 999}],
             "wanted_resources": "",
             "scheduled_start": 0,
         }
-        job = _build_job_details(item, api_time=0, include_nodes=True)
+        by_id = {
+            1: {"network_address": "m3-1.grenoble.iot-lab.info"},
+            2: {"network_address": "m3-2.grenoble.iot-lab.info"},
+        }
+        job = _build_job_details(item, api_time=0, by_id=by_id)
+        # Resource 999 is unknown to the inventory (ghost resource): skipped
         assert job.nb_nodes == 2
-        assert "m3-1.grenoble.iot-lab.info" in (job.nodes or [])
+        assert job.nodes == {
+            "m3-1.grenoble.iot-lab.info",
+            "m3-2.grenoble.iot-lab.info",
+        }
+
+    def test_build_job_details_without_inventory_counts_resources(self):
+        item = {
+            "id": 5,
+            "name": "n",
+            "owner": "e",
+            "state": "Running",
+            "submission_time": 0,
+            "start_time": 0,
+            "stop_time": 0,
+            "command": "/bin/sleep 0",
+            "resources": [{"id": 1}, {"id": 2}],
+            "wanted_resources": "",
+            "scheduled_start": 0,
+        }
+        job = _build_job_details(item, api_time=0, by_id=None)
+        assert job.nb_nodes == 2
+        assert job.nodes is None
 
     def test_build_job_details_alias_nb_nodes(self):
         item = {
@@ -164,7 +187,7 @@ class TestOarHelpers:
             "wanted_resources": "network_address=3,network_address=2+",
             "scheduled_start": 0,
         }
-        job = _build_job_details(item, api_time=0, include_nodes=False)
+        job = _build_job_details(item, api_time=0, by_id=None)
         assert job.nb_nodes == 5
 
 
@@ -323,7 +346,7 @@ class TestOarClient:
                 "start_time": 1000,
                 "stop_time": 0,
                 "command": "/bin/sleep 600",
-                "resources": [{"id": "1"}],
+                "resources": [{"id": 1}],
                 "scheduled_start": 1000,
                 "wanted_resources": "",
                 "api_timestamp": 2000,

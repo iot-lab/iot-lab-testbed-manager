@@ -90,7 +90,35 @@ def _iso8601(epoch_seconds: int) -> str:
     return datetime.fromtimestamp(epoch_seconds, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _build_job_details(item: dict, api_time: int, include_nodes: bool) -> JobDetails:
+def _resolve_job_nodes(item: dict, by_id: dict[int, dict[str, str]]) -> list[str]:
+    """Map the job's OAR resource ids to network addresses.
+
+    Resources unknown to the inventory (ghost resources of old OAR jobs) are
+    skipped, as the Java service did.
+    """
+    nodes: list[str] = []
+    for r in item.get("resources") or []:
+        if not isinstance(r, dict):
+            continue
+        try:
+            res_id = int(r.get("id") or 0)
+        except (TypeError, ValueError):
+            continue
+        props = by_id.get(res_id)
+        if props and "network_address" in props:
+            nodes.append(props["network_address"])
+    return nodes
+
+
+def _build_job_details(
+    item: dict, api_time: int, by_id: dict[int, dict[str, str]] | None
+) -> JobDetails:
+    """Build a JobDetails from an OAR job payload.
+
+    When `by_id` (resources properties keyed by OAR resource id) is given, the
+    job's nodes are resolved to network addresses and counted; otherwise
+    `nodes` is left unset.
+    """
     state = item.get("state", "")
     if state == "Error":
         state = "Stopped"
@@ -113,17 +141,17 @@ def _build_job_details(item: dict, api_time: int, include_nodes: bool) -> JobDet
 
     # Count nodes for alias experiments with no resources yet
     nb_nodes = 0
-    nodes_list: list[str] = []
+    nodes_list: list[str] | None = None
     resources = item.get("resources") or []
-    if resources:
+    if by_id is not None:
+        nodes_list = _resolve_job_nodes(item, by_id)
+        nb_nodes = len(nodes_list)
+    elif resources:
         nb_nodes = len(resources)
     else:
         wanted = item.get("wanted_resources") or ""
         for m in re.finditer(r"network_address=(\d+)[,+]", wanted):
             nb_nodes += int(m.group(1))
-
-    if include_nodes:
-        nodes_list = [r.get("id") or "" for r in resources if isinstance(r, dict)]
 
     return JobDetails(
         id=int(item.get("id") or 0),
@@ -131,7 +159,7 @@ def _build_job_details(item: dict, api_time: int, include_nodes: bool) -> JobDet
         user=item.get("owner") or "",
         state=state,
         nb_nodes=nb_nodes,
-        nodes=nodes_list if include_nodes else None,
+        nodes=nodes_list,
         submission_date=_iso8601(int(item.get("submission_time") or 0)),
         start_date=_iso8601(start_time),
         stop_date=_iso8601(stop_time),
@@ -324,18 +352,8 @@ class OarClient:
             raise OarException("Get OAR job details error") from exc
 
         api_time = int(data.get("api_timestamp") or 0)
-        job = _build_job_details(data, api_time, include_nodes=True)
-
-        # Resolve resource IDs to network addresses
         by_id = await self._get_resources_by_id()
-        resolved_nodes = []
-        for item in data.get("resources") or []:
-            res_id = int(item.get("id") or 0)
-            if res_id in by_id and "network_address" in by_id[res_id]:
-                resolved_nodes.append(by_id[res_id]["network_address"])
-        job.nodes = resolved_nodes
-        job.nb_nodes = len(resolved_nodes)
-        return job
+        return _build_job_details(data, api_time, by_id)
 
     async def get_jobs_details(
         self,
@@ -354,21 +372,12 @@ class OarClient:
         except (RestClientError, json.JSONDecodeError) as exc:
             raise OarException("Get OAR jobs details error") from exc
 
-        by_id = await self._get_resources_by_id()
-        jobs = []
+        by_id = await self._get_resources_by_id() if include_nodes else None
         api_time = int(data.get("api_timestamp") or 0)
-        for item in data.get("items") or []:
-            job = _build_job_details(item, api_time, include_nodes=include_nodes)
-            if include_nodes:
-                resolved = []
-                for r in item.get("resources") or []:
-                    res_id = int(r.get("id") or 0)
-                    if res_id in by_id and "network_address" in by_id[res_id]:
-                        resolved.append(by_id[res_id]["network_address"])
-                job.nodes = resolved
-                job.nb_nodes = len(resolved)
-            jobs.append(job)
-        return jobs
+        return [
+            _build_job_details(item, api_time, by_id)
+            for item in data.get("items") or []
+        ]
 
     async def get_resources(
         self,
