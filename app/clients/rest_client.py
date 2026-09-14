@@ -7,6 +7,12 @@ class RestClientError(Exception):
     pass
 
 
+# The OAR API needs well over httpx's default 5s to serve the full resources
+# listing (resources/full.json) on a populated testbed; the Java client had
+# no timeout at all. Keep a bound so a hung backend cannot pin a worker
+# forever, but a generous one.
+_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
+
 # Shared httpx client per event loop, reused across requests to avoid a new
 # connection (and TLS handshake) for every call. Keyed by loop id so it is
 # recreated when the loop changes (e.g. between tests).
@@ -17,7 +23,7 @@ def _get_client() -> httpx.AsyncClient:
     loop_id = id(asyncio.get_running_loop())
     client = _clients.get(loop_id)
     if client is None or client.is_closed:
-        client = httpx.AsyncClient()
+        client = httpx.AsyncClient(timeout=_TIMEOUT)
         _clients[loop_id] = client
     return client
 

@@ -163,3 +163,11 @@ class TestRestClient:
                     "upload",
                     [("file.bin", b"\x7fELF", "application/octet-stream")],
                 )
+
+
+class TestTimeout:
+    @pytest.mark.anyio
+    async def test_shared_client_uses_long_read_timeout(self):
+        client = _get_client()
+        assert client.timeout.read == 120.0
+        assert client.timeout.connect == 10.0
