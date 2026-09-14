@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.common import FILE_NAME_PATTERN, NAME_PATTERN
+from app.schemas.common import FILE_NAME_PATTERN, NAME_PATTERN, NodeRef
 from app.schemas.node import AliasNodes
 from app.schemas.profile import Profile
 
@@ -18,7 +18,7 @@ class FirmwareFormat(StrEnum):
 
 class FirmwareAssociation(BaseModel):
     firmwarename: str | None = None
-    nodes: list[str] | None = None
+    nodes: list[NodeRef] | None = None
 
     def check_firmware_name(self) -> bool:
         return bool(
@@ -28,7 +28,7 @@ class FirmwareAssociation(BaseModel):
 
 class ProfileAssociation(BaseModel):
     profilename: str | None = None
-    nodes: list[str] | None = None
+    nodes: list[NodeRef] | None = None
 
     def check_profile_name(self) -> bool:
         return bool(self.profilename and re.match(NAME_PATTERN, self.profilename))
@@ -120,7 +120,9 @@ class _ExperimentBase(BaseModel):
 
     duration: int | None = None
     name: str | None = None
-    reservation: str | None = None
+    # Epoch seconds from the webportal and the CLI (the Java service held a
+    # Date); a pre-formatted "YYYY-MM-DD HH:MM:SS" string is accepted too.
+    reservation: int | str | None = None
     firmwareassociations: list[FirmwareAssociation] | None = None
     profileassociations: list[ProfileAssociation] | None = None
     siteassociations: SiteAssociations | None = None

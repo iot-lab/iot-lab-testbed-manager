@@ -566,3 +566,43 @@ class TestExperimentSite:
         from app.schemas.experiment import ExperimentSite
 
         assert ExperimentSite().get_script_config_names() == set()
+
+
+class TestClientPayloadCoercion:
+    """The webportal and the CLI send aliases as integers and the reservation
+    as epoch seconds; the Java service accepted both."""
+
+    def test_alias_experiment_from_portal_payload(self):
+        from app.schemas.experiment import AliasNodesExperiment
+
+        exp = AliasNodesExperiment.model_validate(
+            {
+                "type": "alias",
+                "duration": 20,
+                "reservation": 1789475940,
+                "nodes": [
+                    {
+                        "alias": 1,
+                        "nbnodes": 2,
+                        "properties": {"archi": "m3:at86rf231", "site": "grenoble"},
+                    }
+                ],
+                "firmwareassociations": [{"firmwarename": "fw.elf", "nodes": [1]}],
+                "profileassociations": [{"profilename": "p", "nodes": [1]}],
+            }
+        )
+        assert exp.reservation == 1789475940
+        assert exp.nodes is not None and exp.nodes[0].alias == "1"
+        assert exp.firmwareassociations is not None
+        assert exp.firmwareassociations[0].nodes == ["1"]
+        assert exp.profileassociations is not None
+        assert exp.profileassociations[0].nodes == ["1"]
+
+    def test_physical_node_names_unchanged(self):
+        from app.schemas.experiment import PhysicalNodesExperiment
+
+        exp = PhysicalNodesExperiment.model_validate(
+            {"type": "physical", "duration": 5, "nodes": ["m3-1.grenoble.iot-lab.info"]}
+        )
+        assert exp.nodes == ["m3-1.grenoble.iot-lab.info"]
+        assert exp.reservation is None

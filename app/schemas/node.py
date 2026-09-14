@@ -2,7 +2,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
 
-from app.schemas.common import ArchiRadio
+from app.schemas.common import ArchiRadio, NodeRef
 
 
 class PropertyName(StrEnum):
@@ -32,7 +32,7 @@ class AliasProperties(BaseModel):
 class AliasNodes(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    alias: str | None = None
+    alias: NodeRef | None = None
     nbnodes: int | None = None
     properties: AliasProperties | None = None
 

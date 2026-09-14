@@ -86,6 +86,20 @@ def _parse_oar_error(message: str) -> str:
     return message
 
 
+def _format_reservation(reservation: int | str) -> str:
+    """OAR wants "YYYY-MM-DD HH:MM:SS" in the OAR server's local time.
+
+    The clients send epoch seconds; the Java service formatted them with the
+    JVM default zone, i.e. UTC in the containers, which is also the zone of
+    the oar-server container. Strings are passed through unchanged.
+    """
+    if isinstance(reservation, int):
+        return datetime.fromtimestamp(reservation, tz=UTC).strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
+    return reservation
+
+
 def _iso8601(epoch_seconds: int) -> str:
     return datetime.fromtimestamp(epoch_seconds, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -237,7 +251,7 @@ class OarClient:
         if exp.name:
             body["name"] = exp.name
         if exp.reservation:
-            body["reservation"] = exp.reservation
+            body["reservation"] = _format_reservation(exp.reservation)
 
         try:
             raw = await self._rest.post(

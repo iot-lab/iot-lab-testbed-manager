@@ -1,4 +1,19 @@
 from enum import StrEnum
+from typing import Annotated
+
+from pydantic import BeforeValidator
+
+
+def _int_to_str(value: object) -> object:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    return value
+
+
+# A node reference in an experiment: a network address for physical nodes,
+# or an alias for alias experiments. The webportal and the CLI send aliases as
+# JSON integers (Jackson coerced them to strings for the Java service).
+NodeRef = Annotated[str, BeforeValidator(_int_to_str)]
 
 NAME_PATTERN = r"^[0-9A-Za-z_-]*$"
 FILE_NAME_PATTERN = r"^[0-9A-Za-z_-]+(\.[0-9A-Za-z_-]+)?$"

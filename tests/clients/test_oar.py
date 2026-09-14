@@ -556,6 +556,23 @@ class TestOarClient:
         assert call_body["reservation"] == "2024-01-01T10:00:00"
 
     @pytest.mark.anyio
+    async def test_submit_job_with_epoch_reservation(self, oar_settings):
+        """Clients send epoch seconds; OAR gets "YYYY-MM-DD HH:MM:SS" (UTC)."""
+        from app.schemas.experiment import PhysicalNodesExperiment
+
+        client = OarClient(oar_settings)
+        client._rest = AsyncMock()
+        client._rest.post.return_value = '{"id": 78}'
+        exp = MagicMock(spec=PhysicalNodesExperiment)
+        exp.duration = 10
+        exp.name = "reserved"
+        exp.reservation = 1704103200  # 2024-01-01T10:00:00Z
+        exp.get_nodes_string.return_value = "network_address in (m3-1.grenoble)"
+        await client.submit_job(exp, "alice")
+        call_body = json.loads(client._rest.post.call_args[0][1])
+        assert call_body["reservation"] == "2024-01-01 10:00:00"
+
+    @pytest.mark.anyio
     async def test_get_jobs_total_error_raises(self, oar_settings):
         from app.clients.rest_client import RestClientError
         client = OarClient(oar_settings)
