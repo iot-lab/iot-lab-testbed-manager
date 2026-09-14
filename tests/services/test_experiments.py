@@ -126,11 +126,41 @@ class TestGetSites:
 
 
 class TestGetSitesDetails:
-    async def test_returns_sites_from_properties(self, svc, oar):
+    async def test_groups_nodes_by_site(self, svc, oar):
         oar.get_nodes_properties_by_na.return_value = {
-            "grenoble": [
-                {"network_address": "m3-1.grenoble.iot-lab.info", "archi": "m3:at86rf231", "mobile": "0"}
-            ]
+            "m3-1.grenoble.iot-lab.info": {
+                "network_address": "m3-1.grenoble.iot-lab.info",
+                "site": "grenoble",
+                "archi": "m3:at86rf231",
+                "mobile": "0",
+            },
+            "m3-2.grenoble.iot-lab.info": {
+                "network_address": "m3-2.grenoble.iot-lab.info",
+                "site": "grenoble",
+                "archi": "m3:at86rf231",
+                "mobile": "1",
+            },
+            "a8-1.paris.iot-lab.info": {
+                "network_address": "a8-1.paris.iot-lab.info",
+                "site": "paris",
+                "archi": "a8:at86rf231",
+                "mobile": "0",
+            },
         }
         result = await svc.get_sites_details()
-        assert result is not None
+        by_site = {s.site: s for s in result.items}
+        assert set(by_site) == {"grenoble", "paris"}
+        grenoble = by_site["grenoble"].archis or []
+        assert len(grenoble) == 1
+        assert grenoble[0].archi == "m3:at86rf231"
+        assert grenoble[0].total == 2
+        assert grenoble[0].mobile == 1
+        paris = by_site["paris"].archis or []
+        assert paris[0].total == 1
+
+    async def test_missing_site_key_skipped(self, svc, oar):
+        oar.get_nodes_properties_by_na.return_value = {
+            "m3-1.grenoble.iot-lab.info": {"archi": "m3:at86rf231"},
+        }
+        result = await svc.get_sites_details()
+        assert result.items == []

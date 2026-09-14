@@ -1,5 +1,6 @@
 """Read-only experiment/nodes queries — list, inventory, Drawgantt."""
 
+from collections import defaultdict
 from datetime import datetime
 
 from app.clients.oar_client import OarClient
@@ -75,4 +76,9 @@ class ExperimentsService:
 
     async def get_sites_details(self) -> Sites:
         by_na = await self._oar.get_nodes_properties_by_na()
-        return Sites.from_node_properties(by_na)
+        by_site: dict[str, list[dict[str, str]]] = defaultdict(list)
+        for props in by_na.values():
+            site = props.get("site")
+            if site:
+                by_site[site].append(props)
+        return Sites.from_node_properties(by_site)
