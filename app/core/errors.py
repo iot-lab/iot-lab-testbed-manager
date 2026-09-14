@@ -1,0 +1,56 @@
+"""Error responses in the shape of the Java service.
+
+The Java API answered every error with ``{"code": <status>, "message": <text>}``
+(ApiExceptionMapper/ApiError) and the webportal reads ``response.data.message``
+to display failures. FastAPI's default body is ``{"detail": <text>}``; both
+keys are returned so that the portal, the CLI tools and OpenAPI-style clients
+all get what they expect.
+"""
+
+import logging
+
+from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+logger = logging.getLogger(__name__)
+
+
+def error_body(code: int, message: str) -> dict:
+    return {"code": code, "message": message, "detail": message}
+
+
+def _message(detail: object) -> str:
+    return detail if isinstance(detail, str) else str(detail)
+
+
+async def http_exception_handler(
+    request: Request, exc: StarletteHTTPException
+) -> JSONResponse:
+    if exc.status_code >= 500:
+        logger.error("%s %s -> %s", request.method, request.url.path, exc.detail)
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=error_body(exc.status_code, _message(exc.detail)),
+        headers=exc.headers,
+    )
+
+
+async def validation_exception_handler(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    return JSONResponse(
+        status_code=code,
+        content={
+            "code": code,
+            "message": _message(exc.errors()),
+            "detail": exc.errors(),
+        },
+    )
+
+
+def install_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+    app.add_exception_handler(RequestValidationError, validation_exception_handler)

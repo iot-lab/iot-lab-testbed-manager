@@ -10,6 +10,7 @@ from app.clients.oar_client import OarClient
 from app.clients.postgres_client import close_pools
 from app.clients.rest_client import close_clients
 from app.core.config import get_settings
+from app.core.errors import install_error_handlers
 from app.core.logging import configure_logging
 from app.core.node_cache import get_node_cache, refresh_loop
 from app.core.scheduler import (
@@ -89,6 +90,8 @@ app = FastAPI(
     root_path=settings.api_prefix,
     lifespan=lifespan,
 )
+
+install_error_handlers(app)
 
 app.add_middleware(
     CORSMiddleware,
