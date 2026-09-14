@@ -455,13 +455,30 @@ class TestAliasExperimentExtra:
         with pytest.raises(ValueError, match="same alias"):
             exp.check_nodes({})
 
-    def test_check_nodes_mobile_false_raises(self):
+    def test_check_nodes_mobile_false_accepted(self):
         exp = AliasNodesExperiment(
             name="test",
             duration=60,
             nodes=[self._node(mobile=False)],
         )
-        with pytest.raises(ValueError, match="mobile"):
+        assert exp.check_nodes({}) == {"1"}
+
+    def test_check_nodes_mobile_optional(self):
+        exp = AliasNodesExperiment(
+            name="test",
+            duration=60,
+            nodes=[self._node(mobile=None)],
+        )
+        assert exp.check_nodes({}) == {"1"}
+
+    def test_check_nodes_missing_site_raises(self):
+        node = AliasNodes(
+            alias="1",
+            nbnodes=1,
+            properties=AliasProperties(archi="m3:at86rf231"),
+        )
+        exp = AliasNodesExperiment(name="test", duration=60, nodes=[node])
+        with pytest.raises(ValueError, match="archi and site are mandatory"):
             exp.check_nodes({})
 
     def test_get_nodes_string_with_cluster(self):

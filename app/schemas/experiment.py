@@ -374,12 +374,10 @@ class AliasNodesExperiment(_ExperimentBase):
         for node in self.nodes:
             if not node.alias or node.nbnodes is None or node.properties is None:
                 raise ValueError("Invalid experiment nodes part")
-            if (
-                not node.properties.mobile
-                or not node.properties.archi
-                or not node.properties.site
-            ):
-                raise ValueError("Properties archi, site and mobile are mandatory")
+            # mobile is optional (mobile robots are gone from the testbed);
+            # when given it is still used to select the nodes
+            if not node.properties.archi or not node.properties.site:
+                raise ValueError("Properties archi and site are mandatory")
             if node.alias in aliases:
                 raise ValueError("Invalid nodes part with the same alias")
             aliases.add(node.alias)

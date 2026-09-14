@@ -200,3 +200,33 @@ class TestAliasPropertiesArchi:
     def test_archi_none_is_ok(self):
         p = AliasProperties(site="grenoble")
         assert p.archi is None
+
+
+class TestAliasNodesWithoutMobile:
+    def test_alias_properties_omit_mobile(self):
+        node = AliasNodes(
+            alias="1",
+            nbnodes=2,
+            properties=AliasProperties(archi="m3:at86rf231", site="grenoble"),
+        )
+        props = node.get_alias_properties()
+        assert props == {"site": "grenoble", "archi": "m3:at86rf231"}
+
+    def test_nodes_string_omits_mobile(self):
+        node = AliasNodes(
+            alias="1",
+            nbnodes=2,
+            properties=AliasProperties(archi="m3:at86rf231", site="grenoble"),
+        )
+        s = node.get_nodes_string()
+        assert s == "{site='grenoble' AND archi='m3:at86rf231'}/nodes=2"
+
+    def test_nodes_string_keeps_mobile_when_given(self):
+        node = AliasNodes(
+            alias="1",
+            nbnodes=1,
+            properties=AliasProperties(
+                archi="m3:at86rf231", site="grenoble", mobile=False
+            ),
+        )
+        assert "mobile='0'" in node.get_nodes_string()

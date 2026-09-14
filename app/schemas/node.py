@@ -37,21 +37,25 @@ class AliasNodes(BaseModel):
     properties: AliasProperties | None = None
 
     def get_alias_properties(self) -> dict[str, str]:
+        """Node properties an assigned resource must match for this alias."""
         if not self.properties:
             return {}
-        return {
+        props = {
             PropertyName.site: self.properties.site or "",
             PropertyName.archi: self.properties.archi or "",
-            PropertyName.mobile: "1" if self.properties.mobile else "0",
         }
+        if self.properties.mobile is not None:
+            props[PropertyName.mobile] = "1" if self.properties.mobile else "0"
+        return props
 
     def get_nodes_string(self, clustersize: int | None = None) -> str:
         parts = []
         if self.properties:
             parts.append(f"site='{self.properties.site}'")
             parts.append(f"archi='{self.properties.archi}'")
-            mobile = "1" if self.properties.mobile else "0"
-            parts.append(f"mobile='{mobile}'")
+            if self.properties.mobile is not None:
+                mobile = "1" if self.properties.mobile else "0"
+                parts.append(f"mobile='{mobile}'")
         resource = "{" + " AND ".join(parts) + "}"
         if clustersize is not None:
             resource += f"/cluster_{clustersize}=1"
