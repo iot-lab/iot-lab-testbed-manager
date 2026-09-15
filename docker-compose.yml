@@ -1,7 +1,7 @@
 services:
   testbed-manager:
     build: .
-    image: iot-lab/testbed-manager:latest
+    image: fitiotlab/iotlab-testbed-manager:latest
     restart: unless-stopped
     ports:
       - "127.0.0.1:8081:8081"

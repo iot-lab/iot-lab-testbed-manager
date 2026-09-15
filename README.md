@@ -82,8 +82,8 @@ The container binds to `127.0.0.1:8081` by default. Put nginx or Apache in front
 Build manually:
 
 ```sh
-docker build -t iot-lab/testbed-manager:latest .
-docker run --rm --env-file .env -p 127.0.0.1:8081:8081 iot-lab/testbed-manager:latest
+docker build -t fitiotlab/iotlab-testbed-manager:latest .
+docker run --rm --env-file .env -p 127.0.0.1:8081:8081 fitiotlab/iotlab-testbed-manager:latest
 ```
 
 ### systemd (bare metal / VM)
