@@ -58,7 +58,7 @@ class Settings(BaseSettings):
     web_api_url: str
 
     # Site managers — comma-separated "site:url" pairs
-    # e.g. SITEMANAGER_URLS=grenoble:http://grenoble.iot-lab.info/api,paris:http://...
+    # e.g. SITEMANAGER_URLS=grenoble:http://grenoble.iot-lab.info:8080/eh,paris:http://...
     sitemanager_urls: str = ""
 
     @property
