@@ -55,6 +55,19 @@ def _map_state(state: str) -> str:
     return state
 
 
+def _body_list(body: dict | list | None, key: str) -> list[str]:
+    """Return the list carried by a node or site command body.
+
+    The Java API read a bare JSON array (what the CLI tools still send);
+    the webportal wraps it as {"<key>": [...]}. Both are accepted.
+    """
+    if body is None:
+        return []
+    if isinstance(body, list):
+        return [str(item) for item in body]
+    return [str(item) for item in body.get(key) or []]
+
+
 async def _parse_multipart(request: Request) -> dict[str, bytes]:
     """Return field_name → raw bytes for all multipart/form parts."""
     form = await request.form()
@@ -404,13 +417,13 @@ async def run_experiment_scripts(
 @router.post("/{id}/scripts/kill")
 async def kill_experiment_scripts(
     id: int,
-    body: dict = Body(default_factory=dict),
+    body: dict | list | None = Body(default=None),
     current_user: User = Depends(get_current_user),
     service: ExperimentService = Depends(get_experiment_service),
 ):
     try:
         return await service.kill_experiment_scripts(
-            id, body.get("sites", []), current_user.login or ""
+            id, _body_list(body, "sites"), current_user.login or ""
         )
     except Exception as exc:
         raise _err(exc)
@@ -419,13 +432,13 @@ async def kill_experiment_scripts(
 @router.post("/{id}/scripts/status")
 async def get_experiment_scripts_status(
     id: int,
-    body: dict = Body(default_factory=dict),
+    body: dict | list | None = Body(default=None),
     current_user: User = Depends(get_current_user),
     service: ExperimentService = Depends(get_experiment_service),
 ):
     try:
         return await service.get_experiment_scripts_status(
-            id, body.get("sites", []), current_user.login or ""
+            id, _body_list(body, "sites"), current_user.login or ""
         )
     except Exception as exc:
         raise _err(exc)
@@ -466,13 +479,13 @@ async def send_cmd_update_nodes_binary(
 async def send_firmware_update_nodes(
     id: int,
     name: str,
-    body: dict = Body(default_factory=dict),
+    body: dict | list | None = Body(default=None),
     current_user: User = Depends(get_current_user),
     service: NodesService = Depends(get_nodes_service),
 ):
     try:
         return await service.send_firmware_update_nodes(
-            id, current_user.login or "", name, body.get("nodes", [])
+            id, current_user.login or "", name, _body_list(body, "nodes")
         )
     except Exception as exc:
         raise _err(exc)
@@ -507,13 +520,13 @@ async def send_cmd_update_nodes(
 async def send_cmd_profile_nodes(
     id: int,
     name: str,
-    body: dict = Body(default_factory=dict),
+    body: dict | list | None = Body(default=None),
     current_user: User = Depends(get_current_user),
     service: NodesService = Depends(get_nodes_service),
 ):
     try:
         return await service.send_cmd_profile_nodes(
-            id, current_user.login or "", name, body.get("nodes", [])
+            id, current_user.login or "", name, _body_list(body, "nodes")
         )
     except Exception as exc:
         raise _err(exc)
@@ -548,7 +561,7 @@ async def send_load_profile_nodes(
 async def send_cmd_nodes(
     id: int,
     cmd: str,
-    body: dict = Body(default_factory=dict),
+    body: dict | list | None = Body(default=None),
     current_user: User = Depends(get_current_user),
     service: NodesService = Depends(get_nodes_service),
 ):
@@ -559,7 +572,7 @@ async def send_cmd_nodes(
     cmd = _NODE_COMMAND_ALIASES.get(cmd, cmd)
     try:
         return await service.send_cmd_nodes(
-            id, current_user.login or "", cmd, body.get("nodes", [])
+            id, current_user.login or "", cmd, _body_list(body, "nodes")
         )
     except Exception as exc:
         raise _err(exc)

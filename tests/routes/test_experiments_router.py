@@ -505,6 +505,15 @@ class TestKillExperimentScripts:
         app.dependency_overrides[get_experiment_service] = lambda: svc
         r = as_user.post("/experiments/42/scripts/kill", json={"sites": ["grenoble"]})
         assert r.status_code == 200
+        svc.kill_experiment_scripts.assert_awaited_once_with(42, ["grenoble"], "alice")
+
+    def test_bare_json_array_body(self, as_user):
+        svc = AsyncMock()
+        svc.kill_experiment_scripts.return_value = {}
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.post("/experiments/42/scripts/kill", json=["grenoble"])
+        assert r.status_code == 200
+        svc.kill_experiment_scripts.assert_awaited_once_with(42, ["grenoble"], "alice")
 
     def test_500_on_exception(self, as_user):
         svc = AsyncMock()
@@ -560,6 +569,22 @@ class TestSendCmdNodes:
         r = as_user.post(f"/experiments/42/nodes/{cmd}", json={"nodes": ["n1"]})
         assert r.status_code == 200
         svc.send_cmd_nodes.assert_awaited_once_with(42, "alice", cmd, ["n1"])
+
+    def test_bare_json_array_body_like_the_java_api(self, as_user):
+        svc = AsyncMock()
+        svc.send_cmd_nodes.return_value = {}
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post("/experiments/42/nodes/start", json=["n1", "n2"])
+        assert r.status_code == 200
+        svc.send_cmd_nodes.assert_awaited_once_with(42, "alice", "start", ["n1", "n2"])
+
+    def test_missing_body_means_all_nodes(self, as_user):
+        svc = AsyncMock()
+        svc.send_cmd_nodes.return_value = {}
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post("/experiments/42/nodes/start")
+        assert r.status_code == 200
+        svc.send_cmd_nodes.assert_awaited_once_with(42, "alice", "start", [])
 
     def test_flash_idle_is_mapped_to_update_idle(self, as_user):
         svc = AsyncMock()
@@ -739,6 +764,16 @@ class TestSendFirmwareUpdateNodes:
         r = as_user.post("/experiments/42/nodes/flash/myfw", json={"nodes": []})
         assert r.status_code == 200
 
+    def test_bare_json_array_body(self, as_user):
+        svc = AsyncMock()
+        svc.send_firmware_update_nodes.return_value = {}
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post("/experiments/42/nodes/flash/myfw", json=["n1"])
+        assert r.status_code == 200
+        svc.send_firmware_update_nodes.assert_awaited_once_with(
+            42, "alice", "myfw", ["n1"]
+        )
+
     def test_500_on_exception(self, as_user):
         svc = AsyncMock()
         svc.send_firmware_update_nodes.side_effect = RuntimeError("dispatch error")
@@ -756,6 +791,16 @@ class TestSendCmdProfileNodes:
             "/experiments/42/nodes/monitoring/myprofile", json={"nodes": []}
         )
         assert r.status_code == 200
+
+    def test_bare_json_array_body(self, as_user):
+        svc = AsyncMock()
+        svc.send_cmd_profile_nodes.return_value = {}
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post("/experiments/42/nodes/monitoring/myprofile", json=["n1"])
+        assert r.status_code == 200
+        svc.send_cmd_profile_nodes.assert_awaited_once_with(
+            42, "alice", "myprofile", ["n1"]
+        )
 
     def test_500_on_exception(self, as_user):
         svc = AsyncMock()
