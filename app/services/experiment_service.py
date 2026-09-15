@@ -8,7 +8,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from app.clients.oar_client import OarClient
-from app.clients.rest_client import RestClient
+from app.clients.rest_client import SITE_MANAGER_TIMEOUT, RestClient
 from app.core.config import Settings
 from app.schemas.experiment import (
     AliasNodesExperiment,
@@ -195,6 +195,10 @@ def _create_experiment_sites(
     return result
 
 
+def _site_client(url: str) -> RestClient:
+    return RestClient(url, timeout=SITE_MANAGER_TIMEOUT)
+
+
 async def _dispatch_multipart(
     site_manager_map: dict[str, str],
     path: str,
@@ -206,8 +210,7 @@ async def _dispatch_multipart(
         url = site_manager_map.get(site, "")
         if not url:
             continue
-        client = RestClient(url)
-        raw = await client.post_multipart(path, files, params=params)
+        raw = await _site_client(url).post_multipart(path, files, params=params)
         data: dict[str, dict[str, str]] = json.loads(raw)
         for k, v in data.items():
             merged.setdefault(k, {}).update(v)
@@ -224,7 +227,7 @@ async def _dispatch_post(
         url = site_manager_map.get(site, "")
         if not url:
             continue
-        raw = await RestClient(url).post(path, body)
+        raw = await _site_client(url).post(path, body)
         data: dict[str, dict[str, str]] = json.loads(raw)
         for k, v in data.items():
             merged.setdefault(k, {}).update(v)
@@ -241,7 +244,7 @@ async def _dispatch_put(
         url = site_manager_map.get(site, "")
         if not url:
             continue
-        raw = await RestClient(url).put(path)
+        raw = await _site_client(url).put(path)
         data: dict[str, dict[str, str]] = json.loads(raw)
         for k, v in data.items():
             merged.setdefault(k, {}).update(v)
@@ -258,7 +261,7 @@ async def _dispatch_delete(
         url = site_manager_map.get(site, "")
         if not url:
             continue
-        raw = await RestClient(url).delete(path)
+        raw = await _site_client(url).delete(path)
         data: dict[str, dict[str, str]] = json.loads(raw)
         for k, v in data.items():
             merged.setdefault(k, {}).update(v)
@@ -275,7 +278,7 @@ async def _dispatch_get(
         url = site_manager_map.get(site, "")
         if not url:
             continue
-        raw = await RestClient(url).get(path)
+        raw = await _site_client(url).get(path)
         data: dict[str, dict[str, str]] = json.loads(raw)
         for k, v in data.items():
             merged.setdefault(k, {}).update(v)

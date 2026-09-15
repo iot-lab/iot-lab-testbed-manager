@@ -3,6 +3,7 @@
 import pytest
 
 from app.clients.rest_client import (
+    SITE_MANAGER_TIMEOUT,
     RestClient,
     RestClientError,
     _get_client,
@@ -206,3 +207,22 @@ class TestTimeout:
         client = _get_client()
         assert client.timeout.read == 120.0
         assert client.timeout.connect == 10.0
+
+    @pytest.mark.anyio
+    async def test_site_manager_timeout_covers_oar_prologue_bound(self):
+        assert SITE_MANAGER_TIMEOUT.read == 480.0
+        assert SITE_MANAGER_TIMEOUT.connect == 10.0
+
+    @pytest.mark.anyio
+    async def test_client_timeout_is_applied_per_request(self):
+        import httpx
+        import respx
+
+        with respx.mock:
+            route = respx.get("http://site/eh/experiments/1/script").mock(
+                return_value=httpx.Response(200, text="{}")
+            )
+            client = RestClient("http://site/eh", timeout=SITE_MANAGER_TIMEOUT)
+            await client.get("experiments/1/script?status")
+            sent = route.calls[0].request
+            assert sent.extensions["timeout"]["read"] == 480.0
