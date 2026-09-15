@@ -68,10 +68,17 @@ class NodesService:
     async def _dispatch_update_nodes(
         self,
         nodes: list[str],
+        fw_name: str,
         fw_content: bytes,
         binary: bool = False,
         offset: int = 0,
     ) -> dict[str, dict[str, str]]:
+        """Send a firmware to the site managers of `nodes`.
+
+        The firmware keeps its original name (the Java service saved it as
+        firmware--<name>): the site managers forward it to the gateways,
+        whose flashers may rely on the file extension.
+        """
         import shutil
 
         tmp_dir = Path(tempfile.mkdtemp())
@@ -84,7 +91,7 @@ class NodesService:
             site_files: dict[str, list[tuple[str, bytes, str]]] = {}
             for site, ns in nodes_by_site(nodes).items():
                 files = [
-                    ("firmware.bin", decoded, "application/octet-stream"),
+                    (fw_name, decoded, "application/octet-stream"),
                     ("nodes.json", json.dumps(ns).encode(), "application/json"),
                 ]
                 site_files[site] = files
@@ -98,6 +105,7 @@ class NodesService:
         self,
         exp_id: int,
         user_login: str,
+        fw_name: str,
         fw_content: bytes,
         cmd_nodes: list[str],
     ) -> dict[str, dict[str, str]]:
@@ -107,12 +115,13 @@ class NodesService:
         if job.state != "Running":
             raise ValueError(f"Experiment state is not allowed: {job.state}")
         nodes = _check_cmd_nodes(cmd_nodes, list(job.nodes or []), exp_id, user_login)
-        return await self._dispatch_update_nodes(nodes, fw_content)
+        return await self._dispatch_update_nodes(nodes, fw_name, fw_content)
 
     async def send_cmd_update_binary_nodes(
         self,
         exp_id: int,
         user_login: str,
+        fw_name: str,
         fw_content: bytes,
         flash_firmware: FlashBinaryFirmware,
     ) -> dict[str, dict[str, str]]:
@@ -125,7 +134,7 @@ class NodesService:
             list(flash_firmware.nodes), list(job.nodes or []), exp_id, user_login
         )
         return await self._dispatch_update_nodes(
-            nodes, fw_content, binary=True, offset=flash_firmware.offset
+            nodes, fw_name, fw_content, binary=True, offset=flash_firmware.offset
         )
 
     async def send_firmware_update_nodes(
@@ -142,7 +151,9 @@ class NodesService:
             raise ValueError(f"Experiment state is not allowed: {job.state}")
         nodes = _check_cmd_nodes(cmd_nodes, list(job.nodes or []), exp_id, user_login)
         fw_file = self._firmwares.get_firmware_file(user_login, firmware_name)
-        return await self._dispatch_update_nodes(nodes, fw_file.read_bytes())
+        return await self._dispatch_update_nodes(
+            nodes, fw_file.name, fw_file.read_bytes()
+        )
 
     async def send_cmd_profile_nodes(
         self,

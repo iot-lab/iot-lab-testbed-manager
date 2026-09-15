@@ -658,7 +658,8 @@ class TestSendCmdUpdateNodes:
         )
         assert r.status_code == 200
         args = svc.send_cmd_update_nodes.call_args
-        assert args[0][3] == []
+        assert args[0][2] == "fw.elf"
+        assert args[0][4] == []
 
     def test_500_on_exception(self, as_user):
         svc = AsyncMock()

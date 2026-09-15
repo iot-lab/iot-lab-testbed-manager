@@ -464,10 +464,10 @@ async def send_cmd_update_nodes_binary(
                 status.HTTP_400_BAD_REQUEST,
                 detail="Missing firmware or flash config",
             )
-        fw_content = next(iter(parts.values()))
+        fw_name, fw_content = next(iter(parts.items()))
         flash_fw = FlashBinaryFirmware.model_validate_json(flash_json)
         return await service.send_cmd_update_binary_nodes(
-            id, current_user.login or "", fw_content, flash_fw
+            id, current_user.login or "", fw_name, fw_content, flash_fw
         )
     except HTTPException:
         raise
@@ -506,9 +506,9 @@ async def send_cmd_update_nodes(
             raise HTTPException(
                 status.HTTP_400_BAD_REQUEST, detail="Missing firmware file"
             )
-        fw_content = next(iter(parts.values()))
+        fw_name, fw_content = next(iter(parts.items()))
         return await service.send_cmd_update_nodes(
-            id, current_user.login or "", fw_content, cmd_nodes
+            id, current_user.login or "", fw_name, fw_content, cmd_nodes
         )
     except HTTPException:
         raise

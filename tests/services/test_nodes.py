@@ -106,16 +106,18 @@ class TestNodesServiceSendCmdUpdateNodes:
         ) as mock_mp:
             mock_mp.return_value = {"grenoble": {"status": "OK"}}
             result = await svc.send_cmd_update_nodes(
-                1, "alice", b"\x7fELF" + b"\x00" * 64, []
+                1, "alice", "fw.elf", b"\x7fELF" + b"\x00" * 64, []
             )
         mock_mp.assert_awaited_once()
+        site_files = mock_mp.call_args[0][2]
+        assert site_files["grenoble"][0][0] == "fw.elf"
         assert result == {"grenoble": {"status": "OK"}}
 
     async def test_wrong_user_raises_permission_error(self, oar_client, nodes_settings):
         oar_client.get_job_details.return_value = _make_job(user="bob")
         svc = _make_nodes_service(oar_client, nodes_settings)
         with pytest.raises(PermissionError, match="not authorized"):
-            await svc.send_cmd_update_nodes(1, "alice", b"\x7fELF", [])
+            await svc.send_cmd_update_nodes(1, "alice", "fw.elf", b"\x7fELF", [])
 
     async def test_non_running_state_raises_value_error(
         self, oar_client, nodes_settings
@@ -123,14 +125,14 @@ class TestNodesServiceSendCmdUpdateNodes:
         oar_client.get_job_details.return_value = _make_job(state="Error")
         svc = _make_nodes_service(oar_client, nodes_settings)
         with pytest.raises(ValueError, match="not allowed"):
-            await svc.send_cmd_update_nodes(1, "alice", b"\x7fELF", [])
+            await svc.send_cmd_update_nodes(1, "alice", "fw.elf", b"\x7fELF", [])
 
     async def test_invalid_nodes_raises_value_error(self, oar_client, nodes_settings):
         oar_client.get_job_details.return_value = _make_job()
         svc = _make_nodes_service(oar_client, nodes_settings)
         with pytest.raises(ValueError, match="not part of experiment"):
             await svc.send_cmd_update_nodes(
-                1, "alice", b"\x7fELF", ["m3-99.grenoble.iot-lab.info"]
+                1, "alice", "fw.elf", b"\x7fELF", ["m3-99.grenoble.iot-lab.info"]
             )
 
 
@@ -148,12 +150,17 @@ class TestNodesServiceSendCmdUpdateBinaryNodes:
         ) as mock_mp:
             mock_mp.return_value = {"grenoble": {"status": "OK"}}
             result = await svc.send_cmd_update_binary_nodes(
-                1, "alice", b"\x7fELF" + b"\x00" * 64, flash
+                1, "alice", "app.bin", b"\x7fELF" + b"\x00" * 64, flash
             )
         mock_mp.assert_awaited_once()
         path_arg = mock_mp.call_args[0][1]
         assert "binary=true" in path_arg
         assert "offset=0" in path_arg
+        site_files = mock_mp.call_args[0][2]
+        assert [name for name, _, _ in site_files["grenoble"]] == [
+            "app.bin",
+            "nodes.json",
+        ]
         assert result == {"grenoble": {"status": "OK"}}
 
     async def test_wrong_user_raises_permission_error(self, oar_client, nodes_settings):
@@ -163,7 +170,9 @@ class TestNodesServiceSendCmdUpdateBinaryNodes:
         svc = _make_nodes_service(oar_client, nodes_settings)
         flash = FlashBinaryFirmware(nodes=["m3-1.grenoble.iot-lab.info"])
         with pytest.raises(PermissionError, match="not authorized"):
-            await svc.send_cmd_update_binary_nodes(1, "alice", b"\x7fELF", flash)
+            await svc.send_cmd_update_binary_nodes(
+                1, "alice", "fw.bin", b"\x7fELF", flash
+            )
 
     async def test_non_running_state_raises_value_error(
         self, oar_client, nodes_settings
@@ -174,7 +183,9 @@ class TestNodesServiceSendCmdUpdateBinaryNodes:
         svc = _make_nodes_service(oar_client, nodes_settings)
         flash = FlashBinaryFirmware(nodes=["m3-1.grenoble.iot-lab.info"])
         with pytest.raises(ValueError, match="not allowed"):
-            await svc.send_cmd_update_binary_nodes(1, "alice", b"\x7fELF", flash)
+            await svc.send_cmd_update_binary_nodes(
+                1, "alice", "fw.bin", b"\x7fELF", flash
+            )
 
     async def test_invalid_nodes_raises_value_error(self, oar_client, nodes_settings):
         from app.schemas.experiment import FlashBinaryFirmware
@@ -185,7 +196,9 @@ class TestNodesServiceSendCmdUpdateBinaryNodes:
         svc = _make_nodes_service(oar_client, nodes_settings)
         flash = FlashBinaryFirmware(nodes=["m3-99.grenoble.iot-lab.info"])
         with pytest.raises(ValueError, match="not part of experiment"):
-            await svc.send_cmd_update_binary_nodes(1, "alice", b"\x7fELF", flash)
+            await svc.send_cmd_update_binary_nodes(
+                1, "alice", "fw.bin", b"\x7fELF", flash
+            )
 
 
 class TestNodesServiceSendFirmwareUpdateNodes:
@@ -208,6 +221,8 @@ class TestNodesServiceSendFirmwareUpdateNodes:
             mock_mp.return_value = {"grenoble": {"status": "OK"}}
             result = await svc.send_firmware_update_nodes(1, "alice", "fw1", [])
         mock_mp.assert_awaited_once()
+        site_files = mock_mp.call_args[0][2]
+        assert site_files["grenoble"][0][0] == "fw1.elf"
         assert result == {"grenoble": {"status": "OK"}}
 
     async def test_wrong_user_raises_permission_error(self, oar_client, nodes_settings):
