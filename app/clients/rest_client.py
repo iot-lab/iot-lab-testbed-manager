@@ -1,4 +1,5 @@
 import asyncio
+from urllib.parse import urlencode
 
 import httpx
 
@@ -75,11 +76,14 @@ class RestClient:
     ) -> str:
         """POST multipart/form-data. files is [(name, content_bytes, mime_type)]."""
         httpx_files = [(name, (name, content, ctype)) for name, content, ctype in files]
-        r = await _get_client().post(
-            f"{self._base}/{path}",
-            files=httpx_files,
-            params=params or {},
-        )
+        # The site manager dispatches on the query string embedded in `path`
+        # (e.g. "nodes?update&binary=true"). httpx replaces the URL query with
+        # `params` when given (an empty dict included), so append extra
+        # parameters to the URL by hand instead.
+        url = f"{self._base}/{path}"
+        if params:
+            url += ("&" if "?" in url else "?") + urlencode(params)
+        r = await _get_client().post(url, files=httpx_files)
         if r.status_code != 200:
             raise RestClientError(f"{r.reason_phrase}: {path}")
         return r.text

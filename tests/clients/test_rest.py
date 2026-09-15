@@ -149,6 +149,41 @@ class TestRestClient:
             assert '"ok"' in result
 
     @pytest.mark.anyio
+    async def test_post_multipart_keeps_path_query_string(self):
+        import httpx
+        import respx
+
+        with respx.mock:
+            route = respx.post("http://site/eh/nodes").mock(
+                return_value=httpx.Response(200, text="{}")
+            )
+            client = RestClient("http://site/eh")
+            await client.post_multipart(
+                "nodes?update&binary=true&offset=4096",
+                [("firmware.bin", b"\x7fELF", "application/octet-stream")],
+            )
+            sent = route.calls[0].request.url
+            assert sent.query == b"update&binary=true&offset=4096"
+
+    @pytest.mark.anyio
+    async def test_post_multipart_merges_extra_params_with_query(self):
+        import httpx
+        import respx
+
+        with respx.mock:
+            route = respx.post("http://site/eh/experiments/1/script/alice").mock(
+                return_value=httpx.Response(200, text="{}")
+            )
+            client = RestClient("http://site/eh")
+            await client.post_multipart(
+                "experiments/1/script/alice?run",
+                [("s.sh", b"#!/bin/sh", "application/octet-stream")],
+                params={"x": "1"},
+            )
+            sent = route.calls[0].request.url
+            assert sent.query == b"run&x=1"
+
+    @pytest.mark.anyio
     async def test_post_multipart_failure_raises(self):
         import httpx
         import respx
