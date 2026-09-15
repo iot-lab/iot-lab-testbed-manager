@@ -20,6 +20,23 @@ from app.services.nodes_service import NodesService
 router = APIRouter(prefix="/experiments", tags=["experiments"])
 logger = logging.getLogger(__name__)
 
+# Open node commands a user may send on an experiment (see the Java
+# ExperimentsResource COMMAND list). Anything else, in particular the
+# control node commands of the site managers, is rejected here instead of
+# being forwarded blindly.
+_NODE_COMMANDS = {
+    "start",
+    "stop",
+    "reset",
+    "debug-start",
+    "debug-stop",
+    "update-idle",
+    "profile-reset",
+    "flash-idle",
+}
+# Old request format still sent by some clients
+_NODE_COMMAND_ALIASES = {"flash-idle": "update-idle"}
+
 
 def _err(exc: Exception) -> HTTPException:
     if isinstance(exc, PermissionError):
@@ -535,6 +552,11 @@ async def send_cmd_nodes(
     current_user: User = Depends(get_current_user),
     service: NodesService = Depends(get_nodes_service),
 ):
+    if cmd not in _NODE_COMMANDS:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, detail=f"Invalid command: {cmd}"
+        )
+    cmd = _NODE_COMMAND_ALIASES.get(cmd, cmd)
     try:
         return await service.send_cmd_nodes(
             id, current_user.login or "", cmd, body.get("nodes", [])

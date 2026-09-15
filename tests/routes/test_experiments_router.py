@@ -541,6 +541,43 @@ class TestSendCmdNodes:
         r = as_user.post("/experiments/42/nodes/start", json={"nodes": []})
         assert r.status_code == 200
 
+    @pytest.mark.parametrize(
+        "cmd",
+        [
+            "start",
+            "stop",
+            "reset",
+            "debug-start",
+            "debug-stop",
+            "update-idle",
+            "profile-reset",
+        ],
+    )
+    def test_known_commands_are_forwarded(self, as_user, cmd):
+        svc = AsyncMock()
+        svc.send_cmd_nodes.return_value = {}
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post(f"/experiments/42/nodes/{cmd}", json={"nodes": ["n1"]})
+        assert r.status_code == 200
+        svc.send_cmd_nodes.assert_awaited_once_with(42, "alice", cmd, ["n1"])
+
+    def test_flash_idle_is_mapped_to_update_idle(self, as_user):
+        svc = AsyncMock()
+        svc.send_cmd_nodes.return_value = {}
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post("/experiments/42/nodes/flash-idle", json={"nodes": []})
+        assert r.status_code == 200
+        svc.send_cmd_nodes.assert_awaited_once_with(42, "alice", "update-idle", [])
+
+    @pytest.mark.parametrize("cmd", ["cn-reset", "cn-update", "bogus"])
+    def test_unknown_command_is_rejected(self, as_user, cmd):
+        svc = AsyncMock()
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post(f"/experiments/42/nodes/{cmd}", json={"nodes": []})
+        assert r.status_code == 400
+        assert "Invalid command" in r.json()["message"]
+        svc.send_cmd_nodes.assert_not_awaited()
+
     def test_500_on_exception(self, as_user):
         svc = AsyncMock()
         svc.send_cmd_nodes.side_effect = RuntimeError("dispatch error")
