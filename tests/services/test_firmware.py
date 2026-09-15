@@ -1,7 +1,8 @@
 """Tests for FirmwareService."""
 
-import pytest
 from unittest.mock import MagicMock
+
+import pytest
 
 
 @pytest.fixture
@@ -98,11 +99,17 @@ class TestFirmwareService:
         """Line 42: meta exists but the actual file was deleted."""
         import json
         from pathlib import Path
+
         from app.services.firmware_service import FirmwareService
 
         svc = FirmwareService(tmp_settings)
         # Create meta without the actual file
-        fw_dir = Path(tmp_settings.experiments_home_path) / "alice" / tmp_settings.firmwares_path / "broken"
+        fw_dir = (
+            Path(tmp_settings.experiments_home_path)
+            / "alice"
+            / tmp_settings.firmwares_path
+            / "broken"
+        )
         fw_dir.mkdir(parents=True, exist_ok=True)
         meta = {"name": "broken", "filename": "broken.elf", "archi": "m3"}
         (fw_dir / "broken.json").write_text(json.dumps(meta))
@@ -113,11 +120,16 @@ class TestFirmwareService:
     def test_get_firmwares_skips_non_dir_entries(self, tmp_settings):
         """Lines 106,109: non-directory entries in firmwares path are skipped."""
         from pathlib import Path
+
         from app.services.firmware_service import FirmwareService
 
         svc = FirmwareService(tmp_settings)
         # Create a stray file (not a directory) in the fw dir
-        fw_dir = Path(tmp_settings.experiments_home_path) / "alice" / tmp_settings.firmwares_path
+        fw_dir = (
+            Path(tmp_settings.experiments_home_path)
+            / "alice"
+            / tmp_settings.firmwares_path
+        )
         fw_dir.mkdir(parents=True, exist_ok=True)
         (fw_dir / "stray.txt").write_text("ignore me")
         result = svc.get_firmwares("alice")
@@ -126,10 +138,16 @@ class TestFirmwareService:
     def test_get_firmwares_skips_dir_without_meta(self, tmp_settings):
         """Line 112: directory exists but no .json meta file inside."""
         from pathlib import Path
+
         from app.services.firmware_service import FirmwareService
 
         svc = FirmwareService(tmp_settings)
-        fw_dir = Path(tmp_settings.experiments_home_path) / "alice" / tmp_settings.firmwares_path / "nometa"
+        fw_dir = (
+            Path(tmp_settings.experiments_home_path)
+            / "alice"
+            / tmp_settings.firmwares_path
+            / "nometa"
+        )
         fw_dir.mkdir(parents=True, exist_ok=True)
         result = svc.get_firmwares("alice")
         assert result == []
@@ -137,17 +155,26 @@ class TestFirmwareService:
     def test_get_firmwares_skips_invalid_meta(self, tmp_settings):
         """Lines 122-123: malformed JSON meta is silently skipped."""
         from pathlib import Path
+
         from app.services.firmware_service import FirmwareService
 
         svc = FirmwareService(tmp_settings)
-        fw_dir = Path(tmp_settings.experiments_home_path) / "alice" / tmp_settings.firmwares_path / "bad"
+        fw_dir = (
+            Path(tmp_settings.experiments_home_path)
+            / "alice"
+            / tmp_settings.firmwares_path
+            / "bad"
+        )
         fw_dir.mkdir(parents=True, exist_ok=True)
         (fw_dir / "bad.json").write_text("not-valid-json")
         result = svc.get_firmwares("alice")
         assert result == []
 
     def test_get_firmwares_resource_type_filter(self, tmp_settings):
-        """Line 119-120: resource_type filter excludes predefined when only userdefined requested."""
+        """Line 119-120: resource_type filter excludes predefined.
+
+        When only userdefined is requested.
+        """
         from app.schemas.common import ResourceType
         from app.schemas.firmware import Firmware
         from app.services.firmware_service import FirmwareService
@@ -166,10 +193,14 @@ class TestFirmwareService:
 
         svc = FirmwareService(tmp_settings)
         svc.save_user_firmware(
-            "alice", Firmware(name="m3fw", filename="m3.elf", archi="m3"), b"\x7fELF" + b"\x00" * 50
+            "alice",
+            Firmware(name="m3fw", filename="m3.elf", archi="m3"),
+            b"\x7fELF" + b"\x00" * 50,
         )
         svc.save_user_firmware(
-            "alice", Firmware(name="a8fw", filename="a8.elf", archi="a8"), b"\x7fELF" + b"\x00" * 50
+            "alice",
+            Firmware(name="a8fw", filename="a8.elf", archi="a8"),
+            b"\x7fELF" + b"\x00" * 50,
         )
         result = svc.get_firmwares("alice", archi="m3")
         assert all(fw.archi == "m3" for fw in result)

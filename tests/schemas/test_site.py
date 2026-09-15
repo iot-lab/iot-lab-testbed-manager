@@ -1,16 +1,26 @@
 """Tests for site schemas: Site and Sites."""
 
-import pytest
-
 from app.schemas.site import Site, Sites
 
 
 class TestSite:
     def _props(self):
         return [
-            {"network_address": "m3-1.grenoble.iot-lab.info", "archi": "m3:at86rf231", "mobile": "0"},
-            {"network_address": "m3-2.grenoble.iot-lab.info", "archi": "m3:at86rf231", "mobile": "1"},
-            {"network_address": "a8-1.grenoble.iot-lab.info", "archi": "a8:at86rf231", "mobile": "0"},
+            {
+                "network_address": "m3-1.grenoble.iot-lab.info",
+                "archi": "m3:at86rf231",
+                "mobile": "0",
+            },
+            {
+                "network_address": "m3-2.grenoble.iot-lab.info",
+                "archi": "m3:at86rf231",
+                "mobile": "1",
+            },
+            {
+                "network_address": "a8-1.grenoble.iot-lab.info",
+                "archi": "a8:at86rf231",
+                "mobile": "0",
+            },
         ]
 
     def test_from_node_properties_archi_groups(self):

@@ -160,9 +160,7 @@ class TestDispatchHelpers:
 
         with respx.mock:
             respx.post("http://grenoble/experiments/1").mock(
-                return_value=httpx.Response(
-                    200, text='{"grenoble":{"m3-1":"OK"}}'
-                )
+                return_value=httpx.Response(200, text='{"grenoble":{"m3-1":"OK"}}')
             )
             result = await _dispatch_multipart(
                 {"grenoble": "http://grenoble"},
@@ -499,7 +497,9 @@ class TestGetExperimentDeployment:
         oar.get_job_details.return_value = _make_job(state="Terminated")
         exp_dir = Path(svc_settings.experiments_home_path) / "alice" / "42"
         exp_dir.mkdir(parents=True, exist_ok=True)
-        _write_deployment(exp_dir, 42, {"grenoble": {"m3-1.grenoble.iot-lab.info": "OK"}})
+        _write_deployment(
+            exp_dir, 42, {"grenoble": {"m3-1.grenoble.iot-lab.info": "OK"}}
+        )
         result = await svc.get_experiment_deployment(42, "alice", admin=False)
         assert "grenoble" in result
 
@@ -680,7 +680,7 @@ class TestStartExperiment:
         exp = PhysicalNodesExperiment(
             name="t", duration=60, nodes=["m3-1.grenoble.iot-lab.info"]
         )
-        exp_dir = _write_exp_file(svc_settings, "alice", 42, exp)
+        _write_exp_file(svc_settings, "alice", 42, exp)
 
         with patch(
             "app.services.experiment_service._dispatch_multipart",

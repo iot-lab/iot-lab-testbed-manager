@@ -162,7 +162,9 @@ class TestM3Radio:
 class TestM3ProfileValidation:
     def test_invalid_power_raises(self):
         with pytest.raises(ValueError, match="power mode"):
-            M3Profile(profilename="p1", nodearch="m3", power="battery").validate_fields()
+            M3Profile(
+                profilename="p1", nodearch="m3", power="battery"
+            ).validate_fields()
 
     def test_no_radio_no_consumption_raises(self):
         with pytest.raises(ValueError, match="radio or consumption"):

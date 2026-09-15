@@ -1,8 +1,6 @@
 """Coverage tests for firmwares router — upload, download, error branches."""
 
-import io
 from unittest.mock import MagicMock
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -41,7 +39,13 @@ class TestCheckFirmwareFormat:
         app.dependency_overrides[get_firmware_service] = lambda: svc
         r = as_user.post(
             "/firmwares/checker",
-            files={"firmware.elf": ("firmware.elf", b"\x7fELF" + b"\x00" * 50, "application/octet-stream")},
+            files={
+                "firmware.elf": (
+                    "firmware.elf",
+                    b"\x7fELF" + b"\x00" * 50,
+                    "application/octet-stream",
+                )
+            },
         )
         assert r.status_code == 200
         assert r.json()["format"] == "elf"
@@ -58,7 +62,13 @@ class TestCheckFirmwareFormat:
         app.dependency_overrides[get_firmware_service] = lambda: svc
         r = as_user.post(
             "/firmwares/checker",
-            files={"firmware.elf": ("firmware.elf", b"\x7fELF" + b"\x00" * 50, "application/octet-stream")},
+            files={
+                "firmware.elf": (
+                    "firmware.elf",
+                    b"\x7fELF" + b"\x00" * 50,
+                    "application/octet-stream",
+                )
+            },
         )
         assert r.status_code == 500
 
@@ -134,14 +144,23 @@ class TestSaveFirmware:
         )
         app.dependency_overrides[get_firmware_service] = lambda: svc
         import json
-        meta = json.dumps({"name": "test", "filename": "test.elf", "archi": "m3"}).encode()
-        r = as_user.post("/firmwares", files=self._multipart(meta, b"\x7fELF" + b"\x00" * 50))
+
+        meta = json.dumps(
+            {"name": "test", "filename": "test.elf", "archi": "m3"}
+        ).encode()
+        r = as_user.post(
+            "/firmwares", files=self._multipart(meta, b"\x7fELF" + b"\x00" * 50)
+        )
         assert r.status_code == 200
         assert r.json()["name"] == "test"
 
     def test_save_success_json_as_form_data_field(self, as_user):
-        """firmware.json sent as plain form data (no read method) hits the else branch."""
+        """firmware.json sent as plain form data (no read method).
+
+        Hits the else branch.
+        """
         import json
+
         svc = MagicMock()
         svc.save_user_firmware.return_value = Firmware(
             name="test", filename="test.elf", archi="m3"
@@ -151,7 +170,13 @@ class TestSaveFirmware:
         r = as_user.post(
             "/firmwares",
             data={"firmware.json": meta},
-            files={"firmware.elf": ("firmware.elf", b"\x7fELF" + b"\x00" * 50, "application/octet-stream")},
+            files={
+                "firmware.elf": (
+                    "firmware.elf",
+                    b"\x7fELF" + b"\x00" * 50,
+                    "application/octet-stream",
+                )
+            },
         )
         assert r.status_code == 200
 
@@ -160,7 +185,9 @@ class TestSaveFirmware:
         app.dependency_overrides[get_firmware_service] = lambda: svc
         r = as_user.post(
             "/firmwares",
-            files={"firmware.elf": ("firmware.elf", b"\x7fELF", "application/octet-stream")},
+            files={
+                "firmware.elf": ("firmware.elf", b"\x7fELF", "application/octet-stream")
+            },
         )
         assert r.status_code == 400
 
@@ -169,8 +196,13 @@ class TestSaveFirmware:
         svc.save_user_firmware.side_effect = ValueError("already exists")
         app.dependency_overrides[get_firmware_service] = lambda: svc
         import json
-        meta = json.dumps({"name": "dup", "filename": "dup.elf", "archi": "m3"}).encode()
-        r = as_user.post("/firmwares", files=self._multipart(meta, b"\x7fELF" + b"\x00" * 50))
+
+        meta = json.dumps(
+            {"name": "dup", "filename": "dup.elf", "archi": "m3"}
+        ).encode()
+        r = as_user.post(
+            "/firmwares", files=self._multipart(meta, b"\x7fELF" + b"\x00" * 50)
+        )
         assert r.status_code == 400
 
     def test_500_on_exception(self, as_user):
@@ -178,8 +210,11 @@ class TestSaveFirmware:
         svc.save_user_firmware.side_effect = RuntimeError("io error")
         app.dependency_overrides[get_firmware_service] = lambda: svc
         import json
+
         meta = json.dumps({"name": "fw", "filename": "fw.elf", "archi": "m3"}).encode()
-        r = as_user.post("/firmwares", files=self._multipart(meta, b"\x7fELF" + b"\x00" * 50))
+        r = as_user.post(
+            "/firmwares", files=self._multipart(meta, b"\x7fELF" + b"\x00" * 50)
+        )
         assert r.status_code == 500
 
 
@@ -192,7 +227,10 @@ class TestModifyFirmware:
         svc.modify_user_firmware.return_value = None
         app.dependency_overrides[get_firmware_service] = lambda: svc
         import json
-        meta = json.dumps({"name": "new", "filename": "new.elf", "archi": "m3"}).encode()
+
+        meta = json.dumps(
+            {"name": "new", "filename": "new.elf", "archi": "m3"}
+        ).encode()
         r = as_user.put("/firmwares/old", files=self._multipart(meta))
         assert r.status_code == 200
 
@@ -201,7 +239,9 @@ class TestModifyFirmware:
         app.dependency_overrides[get_firmware_service] = lambda: svc
         r = as_user.put(
             "/firmwares/old",
-            files={"firmware.elf": ("firmware.elf", b"\x7fELF", "application/octet-stream")},
+            files={
+                "firmware.elf": ("firmware.elf", b"\x7fELF", "application/octet-stream")
+            },
         )
         assert r.status_code == 400
 
@@ -210,7 +250,10 @@ class TestModifyFirmware:
         svc.modify_user_firmware.side_effect = FileNotFoundError("missing")
         app.dependency_overrides[get_firmware_service] = lambda: svc
         import json
-        meta = json.dumps({"name": "new", "filename": "new.elf", "archi": "m3"}).encode()
+
+        meta = json.dumps(
+            {"name": "new", "filename": "new.elf", "archi": "m3"}
+        ).encode()
         r = as_user.put("/firmwares/missing", files=self._multipart(meta))
         assert r.status_code == 404
 
@@ -219,7 +262,10 @@ class TestModifyFirmware:
         svc.modify_user_firmware.side_effect = ValueError("conflict")
         app.dependency_overrides[get_firmware_service] = lambda: svc
         import json
-        meta = json.dumps({"name": "conflict", "filename": "c.elf", "archi": "m3"}).encode()
+
+        meta = json.dumps(
+            {"name": "conflict", "filename": "c.elf", "archi": "m3"}
+        ).encode()
         r = as_user.put("/firmwares/old", files=self._multipart(meta))
         assert r.status_code == 400
 
@@ -228,6 +274,7 @@ class TestModifyFirmware:
         svc.modify_user_firmware.side_effect = RuntimeError("io error")
         app.dependency_overrides[get_firmware_service] = lambda: svc
         import json
+
         meta = json.dumps({"name": "fw", "filename": "fw.elf", "archi": "m3"}).encode()
         r = as_user.put("/firmwares/fw", files=self._multipart(meta))
         assert r.status_code == 500

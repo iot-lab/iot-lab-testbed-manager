@@ -240,7 +240,9 @@ class TestAssociationHelpers:
         assert FirmwareAssociation(firmwarename="fw.elf").check_firmware_name() is True
 
     def test_firmware_association_invalid_name(self):
-        assert FirmwareAssociation(firmwarename="bad name").check_firmware_name() is False
+        assert (
+            FirmwareAssociation(firmwarename="bad name").check_firmware_name() is False
+        )
 
     def test_firmware_association_none_name(self):
         assert FirmwareAssociation().check_firmware_name() is False
@@ -269,7 +271,9 @@ class TestAssociationHelpers:
         from app.schemas.experiment import ScriptConfigAssociation
 
         assert (
-            ScriptConfigAssociation(scriptconfigname="cfg.json").check_script_config_name()
+            ScriptConfigAssociation(
+                scriptconfigname="cfg.json"
+            ).check_script_config_name()
             is True
         )
 
@@ -277,7 +281,9 @@ class TestAssociationHelpers:
         from app.schemas.experiment import ScriptConfigAssociation
 
         assert (
-            ScriptConfigAssociation(scriptconfigname="bad name").check_script_config_name()
+            ScriptConfigAssociation(
+                scriptconfigname="bad name"
+            ).check_script_config_name()
             is False
         )
 
@@ -503,7 +509,9 @@ class TestAliasExperimentExtra:
             name="test",
             duration=60,
             nodes=[self._node(alias="1")],
-            firmwareassociations=[FirmwareAssociation(firmwarename="fw.elf", nodes=["1"])],
+            firmwareassociations=[
+                FirmwareAssociation(firmwarename="fw.elf", nodes=["1"])
+            ],
         )
         props = [
             {

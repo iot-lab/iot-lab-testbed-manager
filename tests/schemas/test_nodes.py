@@ -1,4 +1,7 @@
-"""Tests for nodes schemas: range string, NodesArchi, NodesSite, NodesSites, AliasNodes."""
+"""Tests for nodes schemas.
+
+Range string, NodesArchi, NodesSite, NodesSites, AliasNodes.
+"""
 
 import pytest
 
@@ -52,7 +55,9 @@ class TestNodesArchi:
         from app.schemas.nodes import NodesArchi
         from app.schemas.oar import Resource
 
-        resources = [Resource(network_address="m3-bad.grenoble.iot-lab.info", state="Alive")]
+        resources = [
+            Resource(network_address="m3-bad.grenoble.iot-lab.info", state="Alive")
+        ]
         na = NodesArchi.from_resources("m3", resources)
         assert na.states == []
 
@@ -94,7 +99,9 @@ class TestNodesSite:
         from app.schemas.nodes import NodesSite
         from app.schemas.oar import Resource
 
-        resources = [Resource(network_address="m3-1.grenoble.iot-lab.info", state="Alive")]
+        resources = [
+            Resource(network_address="m3-1.grenoble.iot-lab.info", state="Alive")
+        ]
         ns = NodesSite.from_resources("grenoble", resources)
         assert ns.archis == []
 
@@ -141,7 +148,9 @@ class TestAliasNodesHelpers:
         node = AliasNodes(
             alias="1",
             nbnodes=1,
-            properties=AliasProperties(archi="m3:at86rf231", site="grenoble", mobile=True),
+            properties=AliasProperties(
+                archi="m3:at86rf231", site="grenoble", mobile=True
+            ),
         )
         props = node.get_alias_properties()
         assert props["site"] == "grenoble"
@@ -155,7 +164,9 @@ class TestAliasNodesHelpers:
         node = AliasNodes(
             alias="1",
             nbnodes=2,
-            properties=AliasProperties(archi="m3:at86rf231", site="grenoble", mobile=False),
+            properties=AliasProperties(
+                archi="m3:at86rf231", site="grenoble", mobile=False
+            ),
         )
         s = node.get_nodes_string()
         assert "nodes=2" in s
@@ -165,7 +176,9 @@ class TestAliasNodesHelpers:
         node = AliasNodes(
             alias="1",
             nbnodes=2,
-            properties=AliasProperties(archi="m3:at86rf231", site="grenoble", mobile=False),
+            properties=AliasProperties(
+                archi="m3:at86rf231", site="grenoble", mobile=False
+            ),
         )
         s = node.get_nodes_string(clustersize=8)
         assert "cluster_8=1" in s

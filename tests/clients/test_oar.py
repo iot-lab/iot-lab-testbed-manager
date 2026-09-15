@@ -575,6 +575,7 @@ class TestOarClient:
     @pytest.mark.anyio
     async def test_get_jobs_total_error_raises(self, oar_settings):
         from app.clients.rest_client import RestClientError
+
         client = OarClient(oar_settings)
         client._rest = AsyncMock()
         client._rest.get.side_effect = RestClientError("fail")
@@ -606,7 +607,9 @@ class TestOarClient:
             }
         )
         client._resources_by_id = {}
-        result = await client.get_jobs_details("Terminated", "10", "0", False, user_login="alice")
+        result = await client.get_jobs_details(
+            "Terminated", "10", "0", False, user_login="alice"
+        )
         assert len(result) == 1
         call_path = client._rest.get.call_args[0][0]
         assert "user=alice" in call_path
@@ -614,6 +617,7 @@ class TestOarClient:
     @pytest.mark.anyio
     async def test_get_jobs_details_error_raises(self, oar_settings):
         from app.clients.rest_client import RestClientError
+
         client = OarClient(oar_settings)
         client._rest = AsyncMock()
         client._rest.get.side_effect = RestClientError("fail")
@@ -653,13 +657,14 @@ class TestOarClient:
     @pytest.mark.anyio
     async def test_get_resources_error_raises(self, oar_settings):
         from app.clients.rest_client import RestClientError
+
         client = OarClient(oar_settings)
         client._rest = AsyncMock()
         # _get_busy_resources uses get_jobs_details which also uses _rest.get
         # Make first call (busy resources) succeed, second fail
         client._rest.get.side_effect = [
             json.dumps({"api_timestamp": 0, "items": []}),  # busy resources
-            RestClientError("fail"),                          # resources/full.json
+            RestClientError("fail"),  # resources/full.json
         ]
         client._resources_by_id = {}
         with pytest.raises(OarException):
@@ -839,6 +844,7 @@ class TestOarClientDB:
     async def test_get_jobs_details_db_returns_jobs_no_nodes(self, oar_settings):
         """Row with network_address=None — job is created, no node appended."""
         from datetime import datetime
+
         client = OarClient(oar_settings)
         client._resources_by_id = {}
         client._pg = self._make_pg()
@@ -866,6 +872,7 @@ class TestOarClientDB:
     async def test_get_jobs_details_db_multiple_jobs(self, oar_settings):
         """Two distinct job IDs → two separate JobDetails returned."""
         from datetime import datetime
+
         client = OarClient(oar_settings)
         client._resources_by_id = {}
         client._pg = self._make_pg()
@@ -901,6 +908,7 @@ class TestOarClientDB:
     @pytest.mark.anyio
     async def test_get_jobs_details_db_waiting_zero_duration(self, oar_settings):
         from datetime import datetime
+
         client = OarClient(oar_settings)
         client._resources_by_id = {}
         client._pg = self._make_pg()
@@ -926,6 +934,7 @@ class TestOarClientDB:
     async def test_get_jobs_details_db_terminated_duration(self, oar_settings):
         """Line 461: stop_time != 0 → eff = (stop - start) // 60."""
         from datetime import datetime
+
         client = OarClient(oar_settings)
         client._resources_by_id = {}
         client._pg = self._make_pg()
@@ -952,6 +961,7 @@ class TestOarClientDB:
     async def test_get_jobs_details_db_running_duration(self, oar_settings):
         """Line 463: stop_time == 0 and Running → eff = (api_time - start) // 60."""
         from datetime import datetime
+
         client = OarClient(oar_settings)
         client._resources_by_id = {}
         pg = self._make_pg()
@@ -979,6 +989,7 @@ class TestOarClientDB:
     @pytest.mark.anyio
     async def test_get_jobs_details_db_error_raises(self, oar_settings):
         from datetime import datetime
+
         client = OarClient(oar_settings)
         client._resources_by_id = {}
         client._pg = self._make_pg()
@@ -991,10 +1002,9 @@ class TestOarClientDB:
     @pytest.mark.anyio
     async def test_get_resources_states_db_returns_states(self, oar_settings):
         from datetime import datetime
+
         client = OarClient(oar_settings)
-        client._resources_by_id = {
-            5: {"network_address": "m3-5.grenoble.iot-lab.info"}
-        }
+        client._resources_by_id = {5: {"network_address": "m3-5.grenoble.iot-lab.info"}}
         client._pg = self._make_pg()
         client._pg.fetch.return_value = [
             {
@@ -1013,6 +1023,7 @@ class TestOarClientDB:
     @pytest.mark.anyio
     async def test_get_resources_states_db_skips_unknown_resource(self, oar_settings):
         from datetime import datetime
+
         client = OarClient(oar_settings)
         client._resources_by_id = {}  # empty — resource ID won't be found
         client._pg = self._make_pg()
@@ -1027,6 +1038,7 @@ class TestOarClientDB:
     @pytest.mark.anyio
     async def test_get_resources_states_db_error_raises(self, oar_settings):
         from datetime import datetime
+
         client = OarClient(oar_settings)
         client._resources_by_id = {}
         client._pg = self._make_pg()

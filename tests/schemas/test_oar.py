@@ -1,8 +1,15 @@
-"""Tests for OAR schemas: JobDetails, Resource, JobsDetailsList, NodeState, NodesStatesList."""
+"""Tests for OAR schemas.
 
-import pytest
+JobDetails, Resource, JobsDetailsList, NodeState, NodesStatesList.
+"""
 
-from app.schemas.oar import JobDetails, JobsDetailsList, NodeState, NodesStatesList, Resource
+from app.schemas.oar import (
+    JobDetails,
+    JobsDetailsList,
+    NodesStatesList,
+    NodeState,
+    Resource,
+)
 
 
 class TestJobDetails:
@@ -64,6 +71,8 @@ class TestNodesStatesList:
 
     def test_with_items(self):
         nsl = NodesStatesList(
-            items=[NodeState(network_address="m3-1.grenoble.iot-lab.info", state="Alive")]
+            items=[
+                NodeState(network_address="m3-1.grenoble.iot-lab.info", state="Alive")
+            ]
         )
         assert len(nsl.items) == 1

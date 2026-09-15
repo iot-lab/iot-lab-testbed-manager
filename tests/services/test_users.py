@@ -248,7 +248,9 @@ class TestUsersServiceAsync:
             await svc.activate_user("a" * 64)
 
     @pytest.mark.anyio
-    async def test_activate_user_with_provided_password(self, tmp_settings, ldap_client):
+    async def test_activate_user_with_provided_password(
+        self, tmp_settings, ldap_client
+    ):
         from app.services.users_service import UsersService, _save_activation_file
 
         created = User(
@@ -300,20 +302,42 @@ class TestUsersServiceAsync:
         ldap_client.add_user.side_effect = lambda u: u
         svc = UsersService(ldap_client, tmp_settings)
         users = [
-            User(login="alice", firstName="Alice", lastName="A", email="a@x.com", status="active"),
-            User(login="bob01", firstName="Bob", lastName="B", email="b@x.com", status="active"),
+            User(
+                login="alice",
+                firstName="Alice",
+                lastName="A",
+                email="a@x.com",
+                status="active",
+            ),
+            User(
+                login="bob01",
+                firstName="Bob",
+                lastName="B",
+                email="b@x.com",
+                status="active",
+            ),
         ]
         with patch("app.services.users_service._send", new_callable=AsyncMock):
             result = await svc.create_users_bulk(users)
         assert len(result) == 2
 
     @pytest.mark.anyio
-    async def test_create_users_bulk_existing_user_raises(self, tmp_settings, ldap_client):
+    async def test_create_users_bulk_existing_user_raises(
+        self, tmp_settings, ldap_client
+    ):
         from app.services.users_service import UsersService
 
         ldap_client.is_user_exist.return_value = True
         svc = UsersService(ldap_client, tmp_settings)
-        users = [User(login="alice", firstName="Alice", lastName="A", email="a@x.com", status="active")]
+        users = [
+            User(
+                login="alice",
+                firstName="Alice",
+                lastName="A",
+                email="a@x.com",
+                status="active",
+            )
+        ]
         with pytest.raises(RuntimeError, match="Create users error"):
             await svc.create_users_bulk(users)
 
@@ -339,7 +363,9 @@ class TestUsersServiceAsync:
         )
         ldap_client.modify_user.return_value = None
         svc = UsersService(ldap_client, tmp_settings)
-        with patch("app.services.users_service._send", new_callable=AsyncMock) as mock_send:
+        with patch(
+            "app.services.users_service._send", new_callable=AsyncMock
+        ) as mock_send:
             await svc.modify_user(User(login="alice", email="new@example.com"))
         assert mock_send.call_count == 2
 
@@ -354,14 +380,14 @@ class TestUsersServiceAsync:
         )
         ldap_client.modify_user.return_value = None
         svc = UsersService(ldap_client, tmp_settings)
-        with patch("app.services.users_service._send", new_callable=AsyncMock) as mock_send:
+        with patch(
+            "app.services.users_service._send", new_callable=AsyncMock
+        ) as mock_send:
             await svc.modify_user(User(login="alice", status="active"))
         assert mock_send.call_count == 1
 
     @pytest.mark.anyio
-    async def test_modify_user_deactivate_sends_del(
-        self, tmp_settings, ldap_client
-    ):
+    async def test_modify_user_deactivate_sends_del(self, tmp_settings, ldap_client):
         from app.services.users_service import UsersService
 
         ldap_client.get_user.return_value = User(
@@ -369,12 +395,16 @@ class TestUsersServiceAsync:
         )
         ldap_client.modify_user.return_value = None
         svc = UsersService(ldap_client, tmp_settings)
-        with patch("app.services.users_service._send", new_callable=AsyncMock) as mock_send:
+        with patch(
+            "app.services.users_service._send", new_callable=AsyncMock
+        ) as mock_send:
             await svc.modify_user(User(login="alice", status="inactive"))
         assert mock_send.call_count == 1
 
     @pytest.mark.anyio
-    async def test_modify_user_ldap_error_raises_runtime(self, tmp_settings, ldap_client):
+    async def test_modify_user_ldap_error_raises_runtime(
+        self, tmp_settings, ldap_client
+    ):
         from app.clients.ldap_client import LdapException
         from app.services.users_service import UsersService
 
@@ -404,7 +434,9 @@ class TestUsersServiceAsync:
         )
         ldap_client.delete_user.return_value = None
         svc = UsersService(ldap_client, tmp_settings)
-        with patch("app.services.users_service._send", new_callable=AsyncMock) as mock_send:
+        with patch(
+            "app.services.users_service._send", new_callable=AsyncMock
+        ) as mock_send:
             await svc.delete_user(User(login="alice"), mailing_list=True)
         mock_send.assert_awaited_once()
 
@@ -419,12 +451,16 @@ class TestUsersServiceAsync:
         )
         ldap_client.delete_user.return_value = None
         svc = UsersService(ldap_client, tmp_settings)
-        with patch("app.services.users_service._send", new_callable=AsyncMock) as mock_send:
+        with patch(
+            "app.services.users_service._send", new_callable=AsyncMock
+        ) as mock_send:
             await svc.delete_user(User(login="admin"), mailing_list=True)
         mock_send.assert_not_awaited()
 
     @pytest.mark.anyio
-    async def test_delete_user_ldap_error_raises_runtime(self, tmp_settings, ldap_client):
+    async def test_delete_user_ldap_error_raises_runtime(
+        self, tmp_settings, ldap_client
+    ):
         from app.clients.ldap_client import LdapException
         from app.services.users_service import UsersService
 
@@ -446,7 +482,9 @@ class TestUsersServiceAsync:
         ldap_client.reset_password.assert_called_once()
 
     @pytest.mark.anyio
-    async def test_reset_password_ldap_error_raises_runtime(self, tmp_settings, ldap_client):
+    async def test_reset_password_ldap_error_raises_runtime(
+        self, tmp_settings, ldap_client
+    ):
         from app.clients.ldap_client import LdapException
         from app.services.users_service import UsersService
 
@@ -460,10 +498,10 @@ class TestUsersServiceAsync:
         from app.services.users_service import UsersService
 
         svc = UsersService(ldap_client, tmp_settings)
-        with patch("app.services.users_service._send", new_callable=AsyncMock) as mock_send:
-            await svc.send_users_email(
-                ["a@x.com", "b@x.com"], "Hello", "Body"
-            )
+        with patch(
+            "app.services.users_service._send", new_callable=AsyncMock
+        ) as mock_send:
+            await svc.send_users_email(["a@x.com", "b@x.com"], "Hello", "Body")
         assert mock_send.call_count == 2
 
 

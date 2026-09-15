@@ -1,7 +1,7 @@
 """Tests for ExperimentsService (read-only list/inventory queries)."""
 
-from unittest.mock import AsyncMock, MagicMock
 from datetime import datetime
+from unittest.mock import AsyncMock
 
 import pytest
 

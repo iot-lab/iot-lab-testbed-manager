@@ -94,9 +94,7 @@ def _format_reservation(reservation: int | str) -> str:
     the oar-server container. Strings are passed through unchanged.
     """
     if isinstance(reservation, int):
-        return datetime.fromtimestamp(reservation, tz=UTC).strftime(
-            "%Y-%m-%d %H:%M:%S"
-        )
+        return datetime.fromtimestamp(reservation, tz=UTC).strftime("%Y-%m-%d %H:%M:%S")
     return reservation
 
 

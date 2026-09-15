@@ -27,6 +27,7 @@ def mock_aiosmtplib_send(monkeypatch):
 @pytest.fixture()
 def mock_aiosmtplib_send_raises(monkeypatch):
     """Replace aiosmtplib.send with an async stub that raises SMTPException."""
+
     async def _fake_send(msg, **kwargs):
         raise aiosmtplib.SMTPException("connection refused")
 
@@ -148,6 +149,7 @@ class TestSendEmail:
 
     async def test_smtp_error_is_logged(self, mock_aiosmtplib_send_raises, caplog):
         import logging
+
         from app.utils.mail import send_email
 
         with caplog.at_level(logging.ERROR, logger="app.utils.mail"):

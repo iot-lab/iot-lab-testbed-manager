@@ -1,7 +1,8 @@
 """Tests for ProfilesService."""
 
-import pytest
 from unittest.mock import MagicMock
+
+import pytest
 
 
 @pytest.fixture
@@ -98,8 +99,8 @@ class TestProfilesService:
         assert m3_only[0].profilename == "m3p"
 
     def test_get_profiles_skips_invalid_json(self, tmp_settings):
-        import json
         from pathlib import Path
+
         from app.services.profiles_service import ProfilesService
 
         svc = ProfilesService(tmp_settings)
@@ -107,7 +108,9 @@ class TestProfilesService:
         svc.save_profile(self._m3_profile("valid"), "alice")
         # Inject a corrupt JSON file
         profile_dir = (
-            Path(tmp_settings.experiments_home_path) / "alice" / tmp_settings.experiments_profiles_path
+            Path(tmp_settings.experiments_home_path)
+            / "alice"
+            / tmp_settings.experiments_profiles_path
         )
         (profile_dir / "corrupt.json").write_text("not-valid-json")
         result = svc.get_profiles("alice")
@@ -126,6 +129,7 @@ class TestProfilesService:
     def test_get_profiles_skips_non_file_entries(self, tmp_settings):
         """Line 52: subdirectory inside profile dir is skipped."""
         from pathlib import Path
+
         from app.services.profiles_service import ProfilesService
 
         svc = ProfilesService(tmp_settings)

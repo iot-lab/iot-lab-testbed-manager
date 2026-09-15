@@ -5,7 +5,11 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
-from app.core.deps import get_experiments_service, get_statistics_service, get_users_service
+from app.core.deps import (
+    get_experiments_service,
+    get_statistics_service,
+    get_users_service,
+)
 from app.core.security import get_admin_user, get_current_user
 from app.main import app
 from app.schemas.user import User
@@ -47,15 +51,20 @@ class TestUpdateStatistics:
         return stats_svc, users_svc, exp_svc
 
     def test_skips_existing_pages(self, as_admin):
-        stats_svc, _, exp_svc = self._setup(as_admin, terminated=2000, skip_existing=True)
+        stats_svc, _, exp_svc = self._setup(
+            as_admin, terminated=2000, skip_existing=True
+        )
         r = as_admin.put("/statistics")
         assert r.status_code == 200
-        # With 2000 terminated jobs and skip_existing=True, only the last page is updated
+        # With 2000 terminated jobs and skip_existing=True,
+        # only the last page is updated
         # so get_experiments is called fewer times
         assert exp_svc.get_experiments.call_count >= 1
 
     def test_processes_all_pages_when_none_exist(self, as_admin):
-        stats_svc, _, exp_svc = self._setup(as_admin, terminated=2000, skip_existing=False)
+        stats_svc, _, exp_svc = self._setup(
+            as_admin, terminated=2000, skip_existing=False
+        )
         r = as_admin.put("/statistics")
         assert r.status_code == 200
         # 2 pages: offset 0 and 1000 → 2 calls

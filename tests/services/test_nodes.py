@@ -142,9 +142,7 @@ class TestNodesServiceSendCmdUpdateBinaryNodes:
             nodes=["m3-1.grenoble.iot-lab.info"]
         )
         svc = _make_nodes_service(oar_client, nodes_settings)
-        flash = FlashBinaryFirmware(
-            nodes=["m3-1.grenoble.iot-lab.info"], offset=0
-        )
+        flash = FlashBinaryFirmware(nodes=["m3-1.grenoble.iot-lab.info"], offset=0)
         with patch(
             "app.services.nodes_service._dispatch_multipart", new_callable=AsyncMock
         ) as mock_mp:
@@ -191,7 +189,9 @@ class TestNodesServiceSendCmdUpdateBinaryNodes:
 
 
 class TestNodesServiceSendFirmwareUpdateNodes:
-    async def test_dispatches_named_firmware(self, oar_client, nodes_settings, tmp_path):
+    async def test_dispatches_named_firmware(
+        self, oar_client, nodes_settings, tmp_path
+    ):
         from app.schemas.firmware import Firmware
         from app.services.firmware_service import FirmwareService
 
@@ -286,13 +286,17 @@ class TestNodesServiceSendLoadProfileNodes:
         from app.schemas.profile import M3Consumption, M3Profile
 
         oar_client.get_job_details.return_value = _make_job()
-        profile_json = M3Profile(
-            profilename="p1",
-            nodearch="m3",
-            consumption=M3Consumption(
-                current=True, voltage=True, power=True, period=8244, average=1
-            ),
-        ).model_dump_json(exclude_none=True).encode()
+        profile_json = (
+            M3Profile(
+                profilename="p1",
+                nodearch="m3",
+                consumption=M3Consumption(
+                    current=True, voltage=True, power=True, period=8244, average=1
+                ),
+            )
+            .model_dump_json(exclude_none=True)
+            .encode()
+        )
         svc = _make_nodes_service(oar_client, nodes_settings)
         with patch(
             "app.services.nodes_service._dispatch_post", new_callable=AsyncMock
@@ -306,13 +310,17 @@ class TestNodesServiceSendLoadProfileNodes:
         from app.schemas.profile import M3Consumption, M3Profile
 
         oar_client.get_job_details.return_value = _make_job(user="bob")
-        profile_json = M3Profile(
-            profilename="p1",
-            nodearch="m3",
-            consumption=M3Consumption(
-                current=True, voltage=True, power=True, period=8244, average=1
-            ),
-        ).model_dump_json(exclude_none=True).encode()
+        profile_json = (
+            M3Profile(
+                profilename="p1",
+                nodearch="m3",
+                consumption=M3Consumption(
+                    current=True, voltage=True, power=True, period=8244, average=1
+                ),
+            )
+            .model_dump_json(exclude_none=True)
+            .encode()
+        )
         svc = _make_nodes_service(oar_client, nodes_settings)
         with pytest.raises(PermissionError, match="not authorized"):
             await svc.send_load_profile_nodes(1, "alice", profile_json, [])
@@ -323,13 +331,17 @@ class TestNodesServiceSendLoadProfileNodes:
         from app.schemas.profile import M3Consumption, M3Profile
 
         oar_client.get_job_details.return_value = _make_job(state="Terminated")
-        profile_json = M3Profile(
-            profilename="p1",
-            nodearch="m3",
-            consumption=M3Consumption(
-                current=True, voltage=True, power=True, period=8244, average=1
-            ),
-        ).model_dump_json(exclude_none=True).encode()
+        profile_json = (
+            M3Profile(
+                profilename="p1",
+                nodearch="m3",
+                consumption=M3Consumption(
+                    current=True, voltage=True, power=True, period=8244, average=1
+                ),
+            )
+            .model_dump_json(exclude_none=True)
+            .encode()
+        )
         svc = _make_nodes_service(oar_client, nodes_settings)
         with pytest.raises(ValueError, match="not allowed"):
             await svc.send_load_profile_nodes(1, "alice", profile_json, [])

@@ -540,7 +540,7 @@ class TestLdapClientConn:
         mock_conn.unbind = MagicMock()
 
         with (
-            patch("app.clients.ldap_client.Server") as mock_server,
+            patch("app.clients.ldap_client.Server"),
             patch("app.clients.ldap_client.Connection", return_value=mock_conn),
         ):
             with client._conn() as conn:
@@ -611,7 +611,9 @@ class TestLdapClientResolveLogin:
 
     def test_email_with_user_returns_login(self, ldap_settings):
         client = LdapClient(ldap_settings)
-        with patch.object(client, "get_user_by_email", return_value=User(login="alice")):
+        with patch.object(
+            client, "get_user_by_email", return_value=User(login="alice")
+        ):
             result = client.resolve_login("alice@example.com")
         assert result == "alice"
 
@@ -767,7 +769,9 @@ class TestLdapClientGetUsers:
         ):
             mock_ctx.return_value.__enter__ = MagicMock(return_value=group_conn)
             mock_ctx.return_value.__exit__ = MagicMock(return_value=False)
-            mock_get_user.return_value = User(login="alice", email="alice@example.com", status="active")
+            mock_get_user.return_value = User(
+                login="alice", email="alice@example.com", status="active"
+            )
             users = client.get_users(group="g1", search="bob")
         assert users == []
 
@@ -808,23 +812,29 @@ class TestLdapClientGetUsers:
 class TestUserMatches:
     def test_matches_email(self):
         from app.clients.ldap_client import LdapClient
+
         user = User(login="alice", email="alice@example.com")
         assert LdapClient._user_matches(user, "alice") is True
 
     def test_no_match(self):
         from app.clients.ldap_client import LdapClient
+
         user = User(login="alice", email="alice@example.com")
         assert LdapClient._user_matches(user, "bob") is False
 
     def test_matches_login(self):
         from app.clients.ldap_client import LdapClient
+
         user = User(login="alicesmith")
         assert LdapClient._user_matches(user, "smith") is True
 
 
 class TestLdapClientModifyUserAllFields:
     def test_modify_user_all_optional_fields(self, ldap_settings):
-        """Covers lines 308-323 (lastName, email, org, city, country, category, motivations, sshkeys)."""
+        """Covers lines 308-323.
+
+        lastName, email, org, city, country, category, motivations, sshkeys.
+        """
         client = LdapClient(ldap_settings)
         conn = _make_conn()
         conn.entries = []
@@ -974,6 +984,7 @@ class TestLdapClientGroupFailures:
     def test_add_group_with_users(self, ldap_settings):
         """Lines 476-481: validates each user when add_group has users."""
         from app.schemas.user import Group
+
         client = LdapClient(ldap_settings)
 
         gid_entry = _LdapEntry(
@@ -1002,6 +1013,7 @@ class TestLdapClientGroupFailures:
     def test_add_group_with_unknown_user_raises(self, ldap_settings):
         """Lines 479-480: user not found → LdapException."""
         from app.schemas.user import Group
+
         client = LdapClient(ldap_settings)
 
         gid_entry = _LdapEntry(
@@ -1028,6 +1040,7 @@ class TestLdapClientGroupFailures:
     def test_add_group_conn_add_failure_raises(self, ldap_settings):
         """Line 484: conn.add returns False."""
         from app.schemas.user import Group
+
         client = LdapClient(ldap_settings)
 
         gid_entry = _LdapEntry(
@@ -1054,6 +1067,7 @@ class TestLdapClientGroupFailures:
     def test_delete_group_failure_raises(self, ldap_settings):
         """Line 491: conn.delete returns False."""
         from app.schemas.user import Group
+
         client = LdapClient(ldap_settings)
         conn = _make_conn()
         conn.delete.return_value = False
@@ -1115,7 +1129,8 @@ class TestLdapClientLoginGenerationExtra:
             mock_ctx.return_value.__enter__ = MagicMock(return_value=conn)
             mock_ctx.return_value.__exit__ = MagicMock(return_value=False)
             with pytest.raises(LdapException, match="all candidates taken"):
-                # "Li" → last=2, first="a" → base="ali", only 1 candidate before exhaustion
+                # "Li" -> last=2, first="a" -> base="ali",
+                # only 1 candidate before exhaustion
                 client._generate_login("Alice", "Smith")
 
 
@@ -1128,7 +1143,8 @@ class TestLdapClientAddUserGeneratesLogin:
             dn="uid=x,ou=people,dc=iot-lab,dc=info",
             attrs={"uidNumber": "20001"},
         )
-        # 1st call: _generate_login searches for collision (returns empty → no collision)
+        # 1st call: _generate_login searches for collision
+        # (returns empty -> no collision)
         login_search_conn = _make_conn(entries=[])
         # 2nd call: _get_next_uid_number
         uid_conn = _make_conn(entries=[uid_entry])

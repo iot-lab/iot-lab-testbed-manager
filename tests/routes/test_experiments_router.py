@@ -1,4 +1,7 @@
-"""Coverage tests for experiments router — error branches, multipart parsing, node commands."""
+"""Coverage tests for experiments router.
+
+Error branches, multipart parsing, node commands.
+"""
 
 import json
 from unittest.mock import AsyncMock
@@ -293,7 +296,9 @@ class TestSubmitExperiment:
         app.dependency_overrides[get_experiment_service] = lambda: svc
         r = as_user.post(
             "/experiments",
-            files={"firmware.elf": ("firmware.elf", b"\x7fELF", "application/octet-stream")},
+            files={
+                "firmware.elf": ("firmware.elf", b"\x7fELF", "application/octet-stream")
+            },
         )
         assert r.status_code == 400
 
@@ -320,7 +325,9 @@ class TestSubmitExperiment:
         svc = AsyncMock()
         svc.submit_experiment.side_effect = fake_submit
         app.dependency_overrides[get_experiment_service] = lambda: svc
-        files = _make_submit_multipart(exp, {"fw.elf": b"\x7fELF", "start.sh": b"#!/bin/sh"})
+        files = _make_submit_multipart(
+            exp, {"fw.elf": b"\x7fELF", "start.sh": b"#!/bin/sh"}
+        )
         r = as_user.post("/experiments", files=files)
         assert r.status_code == 200
         fw_files, script_files = captured[0]
@@ -350,13 +357,15 @@ class TestSubmitExperiment:
         assert "config.json" in script_files
 
     def test_invalid_exp_json_still_submits(self, as_user):
-        """If experiment JSON is not valid JSON, script names set stays empty — no crash."""
+        """If experiment JSON is not valid JSON, script names set stays empty."""
         svc = AsyncMock()
         svc.submit_experiment.return_value = {"id": 1}
         app.dependency_overrides[get_experiment_service] = lambda: svc
         r = as_user.post(
             "/experiments",
-            files={"experiment.json": ("experiment.json", b"not-json", "application/json")},
+            files={
+                "experiment.json": ("experiment.json", b"not-json", "application/json")
+            },
         )
         assert r.status_code == 200
 
@@ -369,7 +378,13 @@ class TestSubmitExperimentAsUser:
         exp = {"name": "test", "duration": 60}
         r = as_admin.post(
             "/experiments/alice",
-            files={"experiment.json": ("experiment.json", json.dumps(exp).encode(), "application/json")},
+            files={
+                "experiment.json": (
+                    "experiment.json",
+                    json.dumps(exp).encode(),
+                    "application/json",
+                )
+            },
         )
         assert r.status_code == 200
 
@@ -389,7 +404,13 @@ class TestSubmitExperimentAsUser:
         exp = {"name": "test", "duration": 60}
         r = as_admin.post(
             "/experiments/alice",
-            files={"experiment.json": ("experiment.json", json.dumps(exp).encode(), "application/json")},
+            files={
+                "experiment.json": (
+                    "experiment.json",
+                    json.dumps(exp).encode(),
+                    "application/json",
+                )
+            },
         )
         assert r.status_code == 500
 
@@ -447,7 +468,11 @@ class TestRunExperimentScripts:
         r = as_user.post(
             "/experiments/42/scripts/run",
             files={
-                "siteassoc.json": ("siteassoc.json", b'{"grenoble":[]}', "application/json"),
+                "siteassoc.json": (
+                    "siteassoc.json",
+                    b'{"grenoble":[]}',
+                    "application/json",
+                ),
                 "start.sh": ("start.sh", b"#!/bin/sh", "application/octet-stream"),
             },
         )
@@ -532,8 +557,16 @@ class TestSendCmdUpdateNodes:
         r = as_user.post(
             "/experiments/42/nodes/flash",
             files={
-                "nodes.json": ("nodes.json", b'["m3-1.grenoble.iot-lab.info"]', "application/json"),
-                "fw.elf": ("fw.elf", b"\x7fELF" + b"\x00" * 50, "application/octet-stream"),
+                "nodes.json": (
+                    "nodes.json",
+                    b'["m3-1.grenoble.iot-lab.info"]',
+                    "application/json",
+                ),
+                "fw.elf": (
+                    "fw.elf",
+                    b"\x7fELF" + b"\x00" * 50,
+                    "application/octet-stream",
+                ),
             },
         )
         assert r.status_code == 200
@@ -553,7 +586,13 @@ class TestSendCmdUpdateNodes:
         app.dependency_overrides[get_nodes_service] = lambda: svc
         r = as_user.post(
             "/experiments/42/nodes/flash",
-            files={"fw.elf": ("fw.elf", b"\x7fELF" + b"\x00" * 50, "application/octet-stream")},
+            files={
+                "fw.elf": (
+                    "fw.elf",
+                    b"\x7fELF" + b"\x00" * 50,
+                    "application/octet-stream",
+                )
+            },
         )
         assert r.status_code == 200
         args = svc.send_cmd_update_nodes.call_args
@@ -565,20 +604,28 @@ class TestSendCmdUpdateNodes:
         app.dependency_overrides[get_nodes_service] = lambda: svc
         r = as_user.post(
             "/experiments/42/nodes/flash",
-            files={"fw.elf": ("fw.elf", b"\x7fELF" + b"\x00" * 50, "application/octet-stream")},
+            files={
+                "fw.elf": (
+                    "fw.elf",
+                    b"\x7fELF" + b"\x00" * 50,
+                    "application/octet-stream",
+                )
+            },
         )
         assert r.status_code == 500
 
 
 class TestSendCmdUpdateNodesBinary:
     def _flash_json(self):
-        return json.dumps({
-            "binary": "fw.elf",
-            "offset": 0,
-            "length": 50,
-            "period": 8,
-            "mode": "JTAG",
-        }).encode()
+        return json.dumps(
+            {
+                "binary": "fw.elf",
+                "offset": 0,
+                "length": 50,
+                "period": 8,
+                "mode": "JTAG",
+            }
+        ).encode()
 
     def test_success(self, as_user):
         svc = AsyncMock()
@@ -587,8 +634,16 @@ class TestSendCmdUpdateNodesBinary:
         r = as_user.post(
             "/experiments/42/nodes/flash/binary",
             files={
-                "flashbinaryfirmware.json": ("flashbinaryfirmware.json", self._flash_json(), "application/json"),
-                "fw.elf": ("fw.elf", b"\x7fELF" + b"\x00" * 50, "application/octet-stream"),
+                "flashbinaryfirmware.json": (
+                    "flashbinaryfirmware.json",
+                    self._flash_json(),
+                    "application/json",
+                ),
+                "fw.elf": (
+                    "fw.elf",
+                    b"\x7fELF" + b"\x00" * 50,
+                    "application/octet-stream",
+                ),
             },
         )
         assert r.status_code == 200
@@ -607,7 +662,13 @@ class TestSendCmdUpdateNodesBinary:
         app.dependency_overrides[get_nodes_service] = lambda: svc
         r = as_user.post(
             "/experiments/42/nodes/flash/binary",
-            files={"flashbinaryfirmware.json": ("flashbinaryfirmware.json", self._flash_json(), "application/json")},
+            files={
+                "flashbinaryfirmware.json": (
+                    "flashbinaryfirmware.json",
+                    self._flash_json(),
+                    "application/json",
+                )
+            },
         )
         assert r.status_code == 400
 
@@ -618,8 +679,16 @@ class TestSendCmdUpdateNodesBinary:
         r = as_user.post(
             "/experiments/42/nodes/flash/binary",
             files={
-                "flashbinaryfirmware.json": ("flashbinaryfirmware.json", self._flash_json(), "application/json"),
-                "fw.elf": ("fw.elf", b"\x7fELF" + b"\x00" * 50, "application/octet-stream"),
+                "flashbinaryfirmware.json": (
+                    "flashbinaryfirmware.json",
+                    self._flash_json(),
+                    "application/json",
+                ),
+                "fw.elf": (
+                    "fw.elf",
+                    b"\x7fELF" + b"\x00" * 50,
+                    "application/octet-stream",
+                ),
             },
         )
         assert r.status_code == 500
@@ -646,7 +715,9 @@ class TestSendCmdProfileNodes:
         svc = AsyncMock()
         svc.send_cmd_profile_nodes.return_value = {"m3-1.grenoble": "OK"}
         app.dependency_overrides[get_nodes_service] = lambda: svc
-        r = as_user.post("/experiments/42/nodes/monitoring/myprofile", json={"nodes": []})
+        r = as_user.post(
+            "/experiments/42/nodes/monitoring/myprofile", json={"nodes": []}
+        )
         assert r.status_code == 200
 
     def test_500_on_exception(self, as_user):
@@ -666,7 +737,11 @@ class TestSendLoadProfileNodes:
             "/experiments/42/nodes/monitoring",
             files={
                 "nodes.json": ("nodes.json", b"[]", "application/json"),
-                "profile.json": ("profile.json", b'{"profilename":"p","nodearch":"m3"}', "application/json"),
+                "profile.json": (
+                    "profile.json",
+                    b'{"profilename":"p","nodearch":"m3"}',
+                    "application/json",
+                ),
             },
         )
         assert r.status_code == 200
@@ -686,7 +761,13 @@ class TestSendLoadProfileNodes:
         app.dependency_overrides[get_nodes_service] = lambda: svc
         r = as_user.post(
             "/experiments/42/nodes/monitoring",
-            files={"profile.json": ("profile.json", b'{"profilename":"p","nodearch":"m3"}', "application/json")},
+            files={
+                "profile.json": (
+                    "profile.json",
+                    b'{"profilename":"p","nodearch":"m3"}',
+                    "application/json",
+                )
+            },
         )
         assert r.status_code == 200
         args = svc.send_load_profile_nodes.call_args
