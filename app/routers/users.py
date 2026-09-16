@@ -84,11 +84,14 @@ async def reset_password(
     body: dict = Body(...),
     service: UsersService = Depends(get_users_service),
 ):
+    # The webportal (and the Java API) identify the account by email; a
+    # login is accepted as well.
+    email = body.get("email")
     login = body.get("login")
-    if not login:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Missing login")
+    if not email and not login:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Missing email")
     try:
-        user = service.get_user(login)
+        user = User(email=email) if email else service.get_user(login)
         await service.reset_password(user)
     except Exception as exc:
         raise _err(exc)

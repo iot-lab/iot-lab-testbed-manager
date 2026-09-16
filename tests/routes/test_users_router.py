@@ -128,6 +128,21 @@ class TestResetPassword:
         r = client.post("/users/reset_password", json={"login": "nobody"})
         assert r.status_code == 404
 
+    def test_by_email_as_the_portal_sends_it(self, client):
+        svc = MagicMock()
+        svc.reset_password = AsyncMock(return_value=None)
+        app.dependency_overrides[get_users_service] = lambda: svc
+        r = client.post("/users/reset_password", json={"email": "alice@example.org"})
+        assert r.status_code == 200
+        svc.get_user.assert_not_called()
+        assert svc.reset_password.call_args[0][0].email == "alice@example.org"
+
+    def test_missing_identifier_is_400(self, client):
+        svc = MagicMock()
+        app.dependency_overrides[get_users_service] = lambda: svc
+        r = client.post("/users/reset_password", json={})
+        assert r.status_code == 400
+
 
 class TestCreateUser:
     def test_400_on_value_error(self, as_admin):
