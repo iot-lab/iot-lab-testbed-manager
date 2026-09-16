@@ -50,12 +50,16 @@ async def check_firmware_format(
     service: FirmwareService = Depends(get_firmware_service),
 ):
     try:
+        # The webportal sends the FileReader data URL as a plain form field,
+        # the CLI sends a file part: accept both.
         form = await request.form()
         content: bytes | None = None
         for name, field in form.items():
             if hasattr(field, "read"):
                 content = await field.read()
-                break
+            else:
+                content = str(field).encode()
+            break
         if content is None:
             raise HTTPException(
                 status.HTTP_400_BAD_REQUEST, detail="Missing firmware file"
