@@ -4,6 +4,7 @@ import logging
 import re
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.deps import get_users_service
 from app.core.security import get_admin_user, is_optional_admin
@@ -15,6 +16,8 @@ logger = logging.getLogger(__name__)
 
 
 def _err(exc: Exception) -> HTTPException:
+    if isinstance(exc, StarletteHTTPException):
+        return exc
     if isinstance(exc, PermissionError):
         return HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc))
     if isinstance(exc, (ValueError, IndexError)):

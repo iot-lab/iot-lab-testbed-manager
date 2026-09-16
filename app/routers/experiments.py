@@ -5,12 +5,14 @@ import logging
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.deps import (
     get_experiment_service,
     get_experiments_service,
     get_nodes_service,
 )
+from app.core.forms import read_form
 from app.core.security import get_admin_user, get_current_user, is_current_user_admin
 from app.schemas.user import User
 from app.services.experiment_service import ExperimentService
@@ -39,6 +41,8 @@ _NODE_COMMAND_ALIASES = {"flash-idle": "update-idle"}
 
 
 def _err(exc: Exception) -> HTTPException:
+    if isinstance(exc, StarletteHTTPException):
+        return exc
     if isinstance(exc, PermissionError):
         return HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc))
     if isinstance(exc, (ValueError, IndexError)):
@@ -70,7 +74,7 @@ def _body_list(body: dict | list | None, key: str) -> list[str]:
 
 async def _parse_multipart(request: Request) -> dict[str, bytes]:
     """Return field_name → raw bytes for all multipart/form parts."""
-    form = await request.form()
+    form = await read_form(request)
     result: dict[str, bytes] = {}
     for name, field in form.items():
         if hasattr(field, "read"):

@@ -4,8 +4,10 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.deps import get_firmware_service
+from app.core.forms import read_form
 from app.core.security import get_current_user
 from app.schemas.common import ResourceType
 from app.schemas.firmware import Firmware
@@ -17,6 +19,8 @@ logger = logging.getLogger(__name__)
 
 
 def _err(exc: Exception) -> HTTPException:
+    if isinstance(exc, StarletteHTTPException):
+        return exc
     if isinstance(exc, ValueError):
         return HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc))
     if isinstance(exc, FileNotFoundError):
@@ -26,7 +30,7 @@ def _err(exc: Exception) -> HTTPException:
 
 async def _parse_firmware_multipart(request: Request) -> tuple[Firmware, bytes | None]:
     """Extract (firmware_meta, raw_content) from a multipart firmware upload."""
-    form = await request.form()
+    form = await read_form(request)
     firmware: Firmware | None = None
     content: bytes | None = None
     for name, field in form.items():
@@ -52,7 +56,7 @@ async def check_firmware_format(
     try:
         # The webportal sends the FileReader data URL as a plain form field,
         # the CLI sends a file part: accept both.
-        form = await request.form()
+        form = await read_form(request)
         content: bytes | None = None
         for name, field in form.items():
             if hasattr(field, "read"):

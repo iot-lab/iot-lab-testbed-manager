@@ -3,6 +3,7 @@
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.deps import (
     get_experiments_service,
@@ -22,6 +23,8 @@ _EXP_LIMIT = 1000
 
 
 def _err(exc: Exception) -> HTTPException:
+    if isinstance(exc, StarletteHTTPException):
+        return exc
     if isinstance(exc, FileNotFoundError):
         return HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
     if isinstance(exc, ValueError):

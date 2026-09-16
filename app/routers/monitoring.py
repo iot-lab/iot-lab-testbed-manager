@@ -3,6 +3,7 @@
 import logging
 
 from fastapi import APIRouter, Body, Depends, HTTPException, status
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.deps import get_profiles_service
 from app.core.security import get_current_user
@@ -15,6 +16,8 @@ logger = logging.getLogger(__name__)
 
 
 def _err(exc: Exception) -> HTTPException:
+    if isinstance(exc, StarletteHTTPException):
+        return exc
     if isinstance(exc, ValueError):
         return HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc))
     if isinstance(exc, FileNotFoundError):
