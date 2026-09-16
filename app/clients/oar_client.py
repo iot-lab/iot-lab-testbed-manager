@@ -519,7 +519,7 @@ class OarClient:
 
             na = row["network_address"]
             if na and jobs[job_id].nodes is not None:
-                jobs[job_id].nodes.append(na)  # type: ignore[union-attr]
+                jobs[job_id].nodes.add(na)  # type: ignore[union-attr]
 
         for job in jobs.values():
             job.nb_nodes = len(job.nodes or [])

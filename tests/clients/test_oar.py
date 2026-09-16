@@ -869,6 +869,39 @@ class TestOarClientDB:
         assert result[0].nb_nodes == 0
 
     @pytest.mark.anyio
+    async def test_get_jobs_details_db_collects_nodes(self, oar_settings):
+        """One row per (job, resource): nodes are gathered on the job."""
+        from datetime import datetime
+
+        client = OarClient(oar_settings)
+        client._resources_by_id = {}
+        client._pg = self._make_pg()
+        base = {
+            "job_id": 42,
+            "job_name": "myexp",
+            "state": "Running",
+            "job_user": "alice",
+            "submission_time": 1000,
+            "start_time": 2000,
+            "stop_time": 0,
+            "command": "/bin/sleep 3600",
+        }
+        client._pg.fetch.return_value = [
+            {**base, "network_address": "m3-1.grenoble.iot-lab.info"},
+            {**base, "network_address": "m3-2.grenoble.iot-lab.info"},
+            {**base, "network_address": "m3-1.grenoble.iot-lab.info"},
+        ]
+        result = await client.get_jobs_details_db(
+            datetime.fromtimestamp(0), datetime.fromtimestamp(3600)
+        )
+        assert len(result) == 1
+        assert result[0].nodes == {
+            "m3-1.grenoble.iot-lab.info",
+            "m3-2.grenoble.iot-lab.info",
+        }
+        assert result[0].nb_nodes == 2
+
+    @pytest.mark.anyio
     async def test_get_jobs_details_db_multiple_jobs(self, oar_settings):
         """Two distinct job IDs → two separate JobDetails returned."""
         from datetime import datetime
