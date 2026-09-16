@@ -44,14 +44,34 @@ class TestDecodeBase64Bytes:
         content = b"\x7fELF" + b"\x00" * 8
         assert decode_base64_bytes(content) is content
 
-    def test_base64_decoded(self):
+    def test_data_url_decoded(self):
+        """The webportal uploads FileReader.readAsDataURL output."""
         import base64
 
         original = b"\x7fELF" + b"\x00" * 8
-        assert decode_base64_bytes(base64.b64encode(original)) == original
+        data_url = b"data:application/octet-stream;base64," + base64.b64encode(original)
+        assert decode_base64_bytes(data_url) == original
 
-    def test_invalid_base64_returned_unchanged(self):
-        bad = b"not!!valid==base64@@"
+    def test_data_url_without_mime_decoded(self):
+        import base64
+
+        original = b"\x00\x01\x02"
+        data_url = b"data:;base64," + base64.b64encode(original)
+        assert decode_base64_bytes(data_url) == original
+
+    def test_bare_base64_returned_unchanged(self):
+        """Not a data URL: a raw firmware that happens to look like base64."""
+        import base64
+
+        content = base64.b64encode(b"\x7fELF" + b"\x00" * 8)
+        assert decode_base64_bytes(content) is content
+
+    def test_raw_binary_returned_unchanged(self):
+        raw = bytes(range(256)) * 4
+        assert decode_base64_bytes(raw) is raw
+
+    def test_invalid_data_url_payload_returned_unchanged(self):
+        bad = b"data:;base64,not!!valid==base64@@"
         assert decode_base64_bytes(bad) is bad
 
 
@@ -101,7 +121,7 @@ class TestDecodeBase64:
         import base64
 
         original = b"\x7fELF" + b"\x00" * 20
-        encoded = base64.b64encode(original)
+        encoded = b"data:application/octet-stream;base64," + base64.b64encode(original)
         f = tmp_path / "fw.b64"
         f.write_bytes(encoded)
         decode_base64_if_needed(f)

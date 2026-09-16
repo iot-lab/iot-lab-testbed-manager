@@ -45,13 +45,26 @@ def firmware_md5_name(name: str, content: bytes) -> str:
 
 
 def decode_base64_bytes(content: bytes) -> bytes:
-    """Return the decoded firmware bytes if base64-encoded, else unchanged."""
-    if content[:4] == _ELF_MAGIC or content[:1] == b":":
+    """Decode a webportal upload, else return the bytes unchanged.
+
+    The webportal reads files with FileReader.readAsDataURL and uploads the
+    result verbatim: "data:<mime>;base64,<payload>". Only that shape is
+    decoded (as the Java decodeBase64Firmware did); anything else, raw
+    binaries included, is a firmware as-is. Decoding arbitrary content with
+    the lenient base64 decoder would corrupt raw images.
+    """
+    if not content.startswith(_DATA_URL_PREFIX):
+        return content
+    header, sep, payload = content.partition(b",")
+    if not sep or not header.endswith(b";base64"):
         return content
     try:
-        return base64.b64decode(content)
-    except Exception:
+        return base64.b64decode(payload, validate=True)
+    except (ValueError, TypeError):
         return content
+_DATA_URL_PREFIX = b"data:"
+
+
 
 
 def decode_base64_if_needed(path: Path) -> None:
