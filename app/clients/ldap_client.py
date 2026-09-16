@@ -178,7 +178,10 @@ class LdapClient:
             status=status,
             created=created,
             category=val("employeeType"),
-            groups=user_groups or None,
+            # Always a set, possibly empty: the webportal reads
+            # user.groups.includes("admin") right after login (Java returned
+            # an empty set for users without secondary groups).
+            groups=user_groups,
         )
 
     def get_user(self, login: str) -> User:
