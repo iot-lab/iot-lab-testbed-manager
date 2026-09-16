@@ -2,8 +2,11 @@
 
 import hashlib
 
+import pytest
+
 from app.utils.firmware import (
     FirmwareFormat,
+    check_firmware_size,
     decode_base64_bytes,
     decode_base64_if_needed,
     detect_format,
@@ -143,3 +146,16 @@ class TestDecodeBase64:
         f.write_bytes(content)
         decode_base64_if_needed(f)
         assert f.read_bytes() == content
+
+
+class TestCheckFirmwareSize:
+    def test_empty_rejected(self):
+        with pytest.raises(ValueError, match="empty"):
+            check_firmware_size(b"", 16)
+
+    def test_at_limit_accepted(self):
+        check_firmware_size(b"\x00" * (2 * 1024 * 1024), 2)
+
+    def test_above_limit_rejected(self):
+        with pytest.raises(ValueError, match="limit of 2 MB"):
+            check_firmware_size(b"\x00" * (2 * 1024 * 1024 + 1), 2)

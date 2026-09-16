@@ -16,6 +16,7 @@ def nodes_settings(tmp_path):
     s.experiments_home_path = str(tmp_path)
     s.experiments_profiles_path = "profiles"
     s.firmwares_path = "firmwares"
+    s.firmware_max_size_mb = 16
     s.site_manager_map = {"grenoble": "http://grenoble.iot-lab.info"}
     return s
 

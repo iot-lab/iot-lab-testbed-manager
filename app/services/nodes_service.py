@@ -11,7 +11,7 @@ from app.schemas.experiment import FlashBinaryFirmware
 from app.services.experiment_service import _dispatch_multipart, _dispatch_post
 from app.services.firmware_service import FirmwareService
 from app.services.profiles_service import ProfilesService
-from app.utils.firmware import decode_base64_if_needed
+from app.utils.firmware import check_firmware_size, decode_base64_if_needed
 from app.utils.nodes import nodes_by_site, nodes_update_request_by_site
 
 logger = logging.getLogger(__name__)
@@ -87,6 +87,7 @@ class NodesService:
             fw_file.write_bytes(fw_content)
             decode_base64_if_needed(fw_file)
             decoded = fw_file.read_bytes()
+            check_firmware_size(decoded, self._settings.firmware_max_size_mb)
 
             site_files: dict[str, list[tuple[str, bytes, str]]] = {}
             for site, ns in nodes_by_site(nodes).items():

@@ -23,6 +23,8 @@ Key settings:
 |---|---|---|
 | `API_PORT` | Listening port | `8081` |
 | `API_PREFIX` | URL prefix mounted by the reverse proxy | `/api` |
+| `LOG_LEVEL` | Level of the application loggers | `INFO` |
+| `FIRMWARE_MAX_SIZE_MB` | Largest accepted firmware (uploads, submissions, flash) in MiB | `16` |
 | `LDAP_HOST` | OpenLDAP server hostname | — |
 | `LDAP_PEOPLE_DN` | People base DN | — |
 | `LDAP_GROUP_DN` | Group base DN | — |

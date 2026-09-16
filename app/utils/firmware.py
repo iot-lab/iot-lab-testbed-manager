@@ -32,6 +32,14 @@ def detect_format(path: Path) -> FirmwareFormat:
         return FirmwareFormat.UNKNOWN
 
 
+def check_firmware_size(content: bytes, max_size_mb: int) -> None:
+    """Refuse empty firmwares and firmwares larger than `max_size_mb` MiB."""
+    if not content:
+        raise ValueError("Firmware is empty")
+    if len(content) > max_size_mb * 1024 * 1024:
+        raise ValueError(f"Firmware size exceeds the limit of {max_size_mb} MB")
+
+
 def firmware_md5_name(name: str, content: bytes) -> str:
     """Prefix a firmware name with the md5 of its content for dedup/versioning.
 
@@ -42,6 +50,9 @@ def firmware_md5_name(name: str, content: bytes) -> str:
     if name.startswith(md5):
         return name
     return f"{md5}_{name}"
+
+
+_DATA_URL_PREFIX = b"data:"
 
 
 def decode_base64_bytes(content: bytes) -> bytes:
@@ -62,9 +73,6 @@ def decode_base64_bytes(content: bytes) -> bytes:
         return base64.b64decode(payload, validate=True)
     except (ValueError, TypeError):
         return content
-_DATA_URL_PREFIX = b"data:"
-
-
 
 
 def decode_base64_if_needed(path: Path) -> None:

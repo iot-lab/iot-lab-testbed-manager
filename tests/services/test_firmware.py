@@ -11,6 +11,7 @@ def tmp_settings(tmp_path):
     s.experiments_home_path = str(tmp_path)
     s.experiments_profiles_path = "profiles"
     s.firmwares_path = "firmwares"
+    s.firmware_max_size_mb = 16
     return s
 
 
@@ -281,3 +282,25 @@ class TestFirmwareService:
         svc.modify_user_firmware("alice", "fw1", new_fw, b"\x7fELF" + b"\x00" * 64)
         path = svc.get_firmware_file("alice", "fw1")
         assert path.name == "new.elf"
+
+
+class TestFirmwareSizeGuard:
+    def test_empty_upload_rejected(self, tmp_settings):
+        from app.schemas.firmware import Firmware
+        from app.services.firmware_service import FirmwareService
+
+        svc = FirmwareService(tmp_settings)
+        fw = Firmware(name="empty", filename="empty.elf", archi="m3")
+        with pytest.raises(ValueError, match="empty"):
+            svc.save_user_firmware("alice", fw, b"")
+        assert svc.get_firmwares("alice") == []
+
+    def test_oversized_upload_rejected(self, tmp_settings):
+        from app.schemas.firmware import Firmware
+        from app.services.firmware_service import FirmwareService
+
+        tmp_settings.firmware_max_size_mb = 1
+        svc = FirmwareService(tmp_settings)
+        fw = Firmware(name="big", filename="big.bin", archi="m3")
+        with pytest.raises(ValueError, match="limit of 1 MB"):
+            svc.save_user_firmware("alice", fw, b"\x00" * (1024 * 1024 + 1))

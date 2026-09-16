@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     # Level of the application loggers (uvicorn's stay at INFO)
     log_level: str = "INFO"
 
+    # Largest accepted firmware (library uploads, experiment submissions and
+    # flash commands), in MiB. The Java service hardcoded 16.
+    firmware_max_size_mb: int = 16
+
     # How often the cached testbed inventory (node properties) is refreshed.
     node_cache_ttl_seconds: int = 600
 

@@ -460,6 +460,7 @@ class ExperimentService:
     ) -> dict:
         """Submit a new experiment: validate, save files, call OAR."""
         from app.utils.firmware import (
+            check_firmware_size,
             decode_base64_bytes,
             detect_format,
             detect_format_bytes,
@@ -482,6 +483,7 @@ class ExperimentService:
         upload_md5_names: dict[str, str] = {}
         for name, content in firmware_files.items():
             decoded = decode_base64_bytes(content)
+            check_firmware_size(decoded, self._settings.firmware_max_size_mb)
             md5_name = firmware_md5_name(name, decoded)
             upload_md5_names[name] = md5_name
             decoded_firmware[md5_name] = decoded

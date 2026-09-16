@@ -9,6 +9,7 @@ from app.core.config import Settings
 from app.schemas.common import ResourceType
 from app.schemas.firmware import Firmware
 from app.utils.firmware import (
+    check_firmware_size,
     decode_base64_bytes,
     decode_base64_if_needed,
     detect_format_bytes,
@@ -68,6 +69,12 @@ class FirmwareService:
     def _predefined_dir(self) -> Path:
         return _predefined_fw_dir(self._settings)
 
+    def check_size(self, content: bytes) -> None:
+        """Size/non-empty guard on the decoded firmware bytes."""
+        check_firmware_size(
+            decode_base64_bytes(content), self._settings.firmware_max_size_mb
+        )
+
     def detect_format(self, content: bytes) -> str:
         decoded = decode_base64_bytes(content)
         return detect_format_bytes(decoded).value.lower()
@@ -125,6 +132,7 @@ class FirmwareService:
     ) -> Firmware:
         firmware.type = ResourceType.userdefined
         firmware.validate_fields()
+        self.check_size(content)
         existing = self.get_firmwares(user_login)
         if any(fw.name == firmware.name for fw in existing):
             raise ValueError("Firmware already exists")
@@ -136,6 +144,7 @@ class FirmwareService:
     def save_predefined_firmware(self, firmware: Firmware, content: bytes) -> Firmware:
         firmware.type = ResourceType.predefined
         firmware.validate_fields()
+        self.check_size(content)
         _write_firmware(self._predefined_dir(), firmware.name or "", firmware, content)
         return firmware
 
@@ -148,6 +157,8 @@ class FirmwareService:
     ) -> None:
         new_firmware.type = ResourceType.userdefined
         new_firmware.validate_fields()
+        if new_content is not None:
+            self.check_size(new_content)
         existing = self.get_firmwares(user_login)
         if not any(fw.name == old_name for fw in existing):
             raise FileNotFoundError("Firmware doesn't exist")
