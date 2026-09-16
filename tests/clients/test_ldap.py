@@ -105,6 +105,32 @@ class TestLdapClientBindUser:
             with pytest.raises(LdapException, match="Authentication failed"):
                 client.bind_user("alice", "wrong")
 
+    def test_bind_user_empty_password_rejected_without_binding(self, ldap_settings):
+        """An empty password is an anonymous bind on OpenLDAP: refuse it."""
+        client = LdapClient(ldap_settings)
+        with (
+            patch("app.clients.ldap_client.Server"),
+            patch("app.clients.ldap_client.Connection") as connection,
+        ):
+            with pytest.raises(LdapException, match="Authentication failed"):
+                client.bind_user("alice", "")
+            connection.assert_not_called()
+
+    def test_bind_user_ldap3_error_is_an_authentication_failure(self, ldap_settings):
+        import ldap3.core.exceptions
+
+        client = LdapClient(ldap_settings)
+        conn = MagicMock()
+        conn.bind.side_effect = ldap3.core.exceptions.LDAPPasswordIsMandatoryError(
+            "password is mandatory in simple bind"
+        )
+        with (
+            patch("app.clients.ldap_client.Server"),
+            patch("app.clients.ldap_client.Connection", return_value=conn),
+        ):
+            with pytest.raises(LdapException, match="Authentication failed"):
+                client.bind_user("alice", "x")
+
     def test_bind_user_inactive_account_raises(self, ldap_settings):
         client = LdapClient(ldap_settings)
         conn = MagicMock()

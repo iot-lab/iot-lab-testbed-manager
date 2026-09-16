@@ -44,3 +44,12 @@ class TestErrorBody:
         assert body["code"] == 422
         assert isinstance(body["message"], str)
         assert isinstance(body["detail"], list)
+
+
+class TestEmptyPassword:
+    def test_empty_basic_auth_password_is_401(self):
+        """ldap3 refuses simple binds without a password; that must surface as
+        an authentication failure, not a 500."""
+        app.dependency_overrides.clear()
+        r = TestClient(app).get("/user", auth=("alice", ""))
+        assert r.status_code == 401

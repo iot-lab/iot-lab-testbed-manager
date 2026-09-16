@@ -81,10 +81,18 @@ class LdapClient:
 
     def bind_user(self, login: str, password: str) -> None:
         """Verify credentials and reject inactive accounts."""
+        # An empty password would be an anonymous bind, which OpenLDAP
+        # accepts: never let it through as an authentication.
+        if not login or not password:
+            raise LdapException(f"Authentication failed for {login}")
         dn = f"uid={login},{self._s.ldap_people_dn}"
         server = Server(self._s.ldap_host, get_info=ldap3.NONE)
         conn = Connection(server, user=dn, password=password, auto_bind=False)
-        if not conn.bind():
+        try:
+            bound = conn.bind()
+        except ldap3.core.exceptions.LDAPException as exc:
+            raise LdapException(f"Authentication failed for {login}") from exc
+        if not bound:
             raise LdapException(f"Authentication failed for {login}")
         try:
             conn.search(dn, "(objectClass=*)", attributes=["shadowExpire"])
