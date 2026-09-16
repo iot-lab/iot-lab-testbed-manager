@@ -18,6 +18,7 @@ from app.core.scheduler import (
     purge_activation_files_job,
     update_statistics_job,
 )
+from app.core.trailing_slash import StripTrailingSlashMiddleware
 from app.routers import (
     drawgantt,
     experiments,
@@ -92,6 +93,8 @@ app = FastAPI(
 )
 
 install_error_handlers(app)
+
+app.add_middleware(StripTrailingSlashMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
