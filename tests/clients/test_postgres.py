@@ -88,3 +88,30 @@ class TestPostgresClient:
             client = PostgresClient("host", "db", "user", "pass")
             with pytest.raises(RuntimeError):
                 await client.fetchval("SELECT 1")
+
+
+class TestConnectionParams:
+    @pytest.mark.anyio
+    async def test_password_with_reserved_characters_passed_verbatim(self, monkeypatch):
+        """No DSN: a password like "p@ss/w:rd#1" must reach asyncpg unchanged."""
+        from unittest.mock import AsyncMock
+
+        from app.clients import postgres_client
+
+        captured = {}
+
+        async def fake_create_pool(**kwargs):
+            captured.update(kwargs)
+            return AsyncMock()
+
+        monkeypatch.setattr(postgres_client.asyncpg, "create_pool", fake_create_pool)
+        postgres_client._pools.clear()
+        client = postgres_client.PostgresClient(
+            "oar-postgres", "oar", "oar_ro", "p@ss/w:rd#1"
+        )
+        await postgres_client._get_pool(client._params)
+        assert captured["host"] == "oar-postgres"
+        assert captured["database"] == "oar"
+        assert captured["user"] == "oar_ro"
+        assert captured["password"] == "p@ss/w:rd#1"
+        postgres_client._pools.clear()
