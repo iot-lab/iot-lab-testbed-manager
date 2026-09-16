@@ -1,5 +1,6 @@
 """Tests for ExperimentService and its pure helpers."""
 
+import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -610,6 +611,49 @@ class TestSubmitExperiment:
         with pytest.raises(ValueError, match="You must attach firmware"):
             await svc.submit_experiment(exp.model_dump_json().encode(), {}, {}, "alice")
         oar.submit_job.assert_not_called()
+
+    async def test_library_firmware_saved_with_experiment(
+        self, svc, oar, svc_settings
+    ):
+        """An association naming a firmware of the user's library (not
+        uploaded) is renamed to <md5>_<file> and saved in the experiment
+        directory so that the start request can ship it to the sites."""
+        import hashlib
+
+        from app.schemas.firmware import Firmware
+
+        content = b"\x7fELF" + b"\x01" * 40
+        svc._firmwares.save_user_firmware(
+            "alice",
+            Firmware(name="tuto", filename="tutorial", archi="m3"),
+            content,
+        )
+        oar.check_job_resources_state.return_value = None
+        oar.get_nodes_properties_by_na.return_value = {
+            "m3-1.grenoble.iot-lab.info": {"site": "grenoble", "archi": "m3:at86rf231"}
+        }
+        oar.submit_job.return_value = {"id": 77}
+        exp = PhysicalNodesExperiment(
+            name="myexp",
+            duration=60,
+            nodes=["m3-1.grenoble.iot-lab.info"],
+            firmwareassociations=[
+                FirmwareAssociation(
+                    firmwarename="tuto", nodes=["m3-1.grenoble.iot-lab.info"]
+                )
+            ],
+        )
+        result = await svc.submit_experiment(
+            exp.model_dump_json().encode(), {}, {}, "alice"
+        )
+        assert result == {"id": 77}
+        md5_name = f"{hashlib.md5(content).hexdigest()}_tutorial"
+        exp_dir = Path(svc_settings.experiments_home_path) / "alice" / "77"
+        assert (exp_dir / md5_name).read_bytes() == content
+        saved = json.loads((exp_dir / "77.json").read_text())
+        assert saved["firmwareassociations"][0]["firmwarename"] == md5_name
+        submitted = oar.submit_job.call_args[0][0]
+        assert submitted.firmwareassociations[0].firmwarename == md5_name
 
     async def test_alias_experiment_submitted(self, svc, oar, svc_settings):
         oar.get_nodes_properties_by_na.return_value = {}

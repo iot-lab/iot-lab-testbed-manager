@@ -462,7 +462,6 @@ class ExperimentService:
         from app.utils.firmware import (
             check_firmware_size,
             decode_base64_bytes,
-            detect_format,
             detect_format_bytes,
             firmware_md5_name,
         )
@@ -489,20 +488,31 @@ class ExperimentService:
             decoded_firmware[md5_name] = decoded
             exp_firmwares[md5_name] = detect_format_bytes(decoded).value
 
+        # Associations may reference an uploaded file, or a firmware of the
+        # user's library (own firmwares, then presets). Library firmwares are
+        # renamed to "<md5>_<stored filename>" and saved with the experiment
+        # like uploads, so that the start request can ship them to the site
+        # managers (Java checkFirmwareFileItems did the same).
+        library_md5_names: dict[str, str] = {}
         for fa in exp.firmwareassociations or []:
-            if fa.firmwarename in upload_md5_names:
-                fa.firmwarename = upload_md5_names[fa.firmwarename]
-
-        # Firmware associations may instead reference a firmware already stored
-        # in the user's library; resolve those by their stored (md5) name.
-        for name in exp.get_firmware_names():
-            if name in exp_firmwares:
+            name = fa.firmwarename or ""
+            if name in upload_md5_names:
+                fa.firmwarename = upload_md5_names[name]
+                continue
+            if name in exp_firmwares or name in library_md5_names:
+                fa.firmwarename = library_md5_names.get(name, name)
                 continue
             try:
                 stored = self._firmwares.get_firmware_file(user_login, name)
-                exp_firmwares[name] = detect_format(stored).value
             except FileNotFoundError:
-                continue
+                continue  # reported by check_experiment
+            content = stored.read_bytes()
+            check_firmware_size(content, self._settings.firmware_max_size_mb)
+            md5_name = firmware_md5_name(stored.name, content)
+            library_md5_names[name] = md5_name
+            decoded_firmware[md5_name] = content
+            exp_firmwares[md5_name] = detect_format_bytes(content).value
+            fa.firmwarename = md5_name
 
         # Coherence checks: duration/name, nodes against the testbed inventory,
         # firmware associations against attached files, and profile
