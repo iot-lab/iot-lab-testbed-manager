@@ -80,6 +80,24 @@ async def _parse_multipart(request: Request) -> dict[str, bytes]:
     return result
 
 
+def _pop_json_part(parts: dict[str, bytes], accept) -> bytes | None:
+    """Remove and return the first part whose content is JSON accepted by `accept`.
+
+    Node commands identify their JSON part by content, not by field name: the
+    Java service did the same, and the clients use different names (the
+    webportal sends experiment<id>.json, the CLI nodes.json or experiment.json).
+    """
+    for name, content in list(parts.items()):
+        try:
+            data = json.loads(content)
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if accept(data):
+            del parts[name]
+            return content
+    return None
+
+
 # ─── list endpoints (static paths before /{id}) ───────────────────────────────
 
 
@@ -458,14 +476,18 @@ async def send_cmd_update_nodes_binary(
 
     try:
         parts = await _parse_multipart(request)
-        flash_json = parts.pop("flashbinaryfirmware.json", None)
-        if flash_json is None or not parts:
+        # {"nodes": [...], "offset": n}; absent = all nodes, offset 0 (as Java)
+        flash_json = _pop_json_part(parts, lambda d: isinstance(d, dict))
+        if not parts:
             raise HTTPException(
-                status.HTTP_400_BAD_REQUEST,
-                detail="Missing firmware or flash config",
+                status.HTTP_400_BAD_REQUEST, detail="Missing firmware file"
             )
         fw_name, fw_content = next(iter(parts.items()))
-        flash_fw = FlashBinaryFirmware.model_validate_json(flash_json)
+        flash_fw = (
+            FlashBinaryFirmware.model_validate_json(flash_json)
+            if flash_json is not None
+            else FlashBinaryFirmware()
+        )
         return await service.send_cmd_update_binary_nodes(
             id, current_user.login or "", fw_name, fw_content, flash_fw
         )
@@ -500,7 +522,8 @@ async def send_cmd_update_nodes(
 ):
     try:
         parts = await _parse_multipart(request)
-        nodes_json = parts.pop("nodes.json", None)
+        # ["node", ...]; absent = all experiment nodes
+        nodes_json = _pop_json_part(parts, lambda d: isinstance(d, list))
         cmd_nodes = json.loads(nodes_json) if nodes_json else []
         if not parts:
             raise HTTPException(
@@ -541,7 +564,8 @@ async def send_load_profile_nodes(
 ):
     try:
         parts = await _parse_multipart(request)
-        nodes_json = parts.pop("nodes.json", None)
+        # ["node", ...]; absent = all experiment nodes
+        nodes_json = _pop_json_part(parts, lambda d: isinstance(d, list))
         cmd_nodes = json.loads(nodes_json) if nodes_json else []
         if not parts:
             raise HTTPException(

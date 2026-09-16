@@ -642,6 +642,27 @@ class TestSendCmdUpdateNodes:
         )
         assert r.status_code == 400
 
+    def test_portal_field_names(self, as_user):
+        """The webportal names the nodes part experiment<id>.json."""
+        svc = AsyncMock()
+        svc.send_cmd_update_nodes.return_value = {}
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post(
+            "/experiments/42/nodes/flash",
+            data={"experiment42.json": '["m3-1.grenoble.iot-lab.info"]'},
+            files={
+                "firmware.bin": (
+                    "firmware.bin",
+                    b"\x7fELF" + b"\x00" * 50,
+                    "application/octet-stream",
+                )
+            },
+        )
+        assert r.status_code == 200
+        args = svc.send_cmd_update_nodes.call_args
+        assert args[0][2] == "firmware.bin"
+        assert args[0][4] == ["m3-1.grenoble.iot-lab.info"]
+
     def test_no_nodes_json_uses_empty_list(self, as_user):
         svc = AsyncMock()
         svc.send_cmd_update_nodes.return_value = {}
@@ -681,13 +702,7 @@ class TestSendCmdUpdateNodes:
 class TestSendCmdUpdateNodesBinary:
     def _flash_json(self):
         return json.dumps(
-            {
-                "binary": "fw.elf",
-                "offset": 0,
-                "length": 50,
-                "period": 8,
-                "mode": "JTAG",
-            }
+            {"nodes": ["m3-1.grenoble.iot-lab.info"], "offset": 4096}
         ).encode()
 
     def test_success(self, as_user):
@@ -711,14 +726,41 @@ class TestSendCmdUpdateNodesBinary:
         )
         assert r.status_code == 200
 
-    def test_missing_json_returns_400(self, as_user):
+    def test_missing_json_uses_defaults(self, as_user):
+        """No JSON part: all experiment nodes, offset 0 (Java behaviour)."""
         svc = AsyncMock()
+        svc.send_cmd_update_binary_nodes.return_value = {}
         app.dependency_overrides[get_nodes_service] = lambda: svc
         r = as_user.post(
             "/experiments/42/nodes/flash/binary",
-            files={"fw.elf": ("fw.elf", b"\x7fELF", "application/octet-stream")},
+            files={"fw.bin": ("fw.bin", b"\x7fELF", "application/octet-stream")},
         )
-        assert r.status_code == 400
+        assert r.status_code == 200
+        flash_fw = svc.send_cmd_update_binary_nodes.call_args[0][4]
+        assert flash_fw.nodes == []
+        assert flash_fw.offset == 0
+
+    def test_cli_field_names(self, as_user):
+        """The CLI names the flash config part experiment.json."""
+        svc = AsyncMock()
+        svc.send_cmd_update_binary_nodes.return_value = {}
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post(
+            "/experiments/42/nodes/flash/binary",
+            files={
+                "experiment.json": (
+                    "experiment.json",
+                    self._flash_json(),
+                    "application/json",
+                ),
+                "fw.bin": ("fw.bin", b"\x00\x01", "application/octet-stream"),
+            },
+        )
+        assert r.status_code == 200
+        args = svc.send_cmd_update_binary_nodes.call_args
+        assert args[0][2] == "fw.bin"
+        assert args[0][4].nodes == ["m3-1.grenoble.iot-lab.info"]
+        assert args[0][4].offset == 4096
 
     def test_missing_firmware_returns_400(self, as_user):
         svc = AsyncMock()
@@ -837,6 +879,27 @@ class TestSendLoadProfileNodes:
             files={"nodes.json": ("nodes.json", b"[]", "application/json")},
         )
         assert r.status_code == 400
+
+    def test_portal_field_names(self, as_user):
+        """The webportal names the nodes part experiment<id>.json."""
+        svc = AsyncMock()
+        svc.send_cmd_update_nodes.return_value = {}
+        app.dependency_overrides[get_nodes_service] = lambda: svc
+        r = as_user.post(
+            "/experiments/42/nodes/flash",
+            data={"experiment42.json": '["m3-1.grenoble.iot-lab.info"]'},
+            files={
+                "firmware.bin": (
+                    "firmware.bin",
+                    b"\x7fELF" + b"\x00" * 50,
+                    "application/octet-stream",
+                )
+            },
+        )
+        assert r.status_code == 200
+        args = svc.send_cmd_update_nodes.call_args
+        assert args[0][2] == "firmware.bin"
+        assert args[0][4] == ["m3-1.grenoble.iot-lab.info"]
 
     def test_no_nodes_json_uses_empty_list(self, as_user):
         svc = AsyncMock()
