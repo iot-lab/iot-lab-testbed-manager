@@ -1,9 +1,13 @@
+import logging
+
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 from app.clients.ldap_client import LdapClient, LdapException
 from app.core.deps import get_ldap_client
 from app.schemas.user import User
+
+logger = logging.getLogger(__name__)
 
 _basic = HTTPBasic()
 _basic_optional = HTTPBasic(auto_error=False)
@@ -51,6 +55,23 @@ def get_admin_user(
             detail=str(exc),
         )
     return current_user
+
+
+def is_current_user_admin(
+    current_user: User = Depends(get_current_user),
+    ldap_client: LdapClient = Depends(get_ldap_client),
+) -> bool:
+    """True when the authenticated user belongs to the admin group.
+
+    For routes open to every user where admins may act on other users'
+    experiments (the Java resources computed isUserInRole(ADMIN) and passed it
+    to the service). Never raises: an LDAP failure means "not admin".
+    """
+    try:
+        return ldap_client.is_user_admin(current_user.login or "")
+    except Exception:  # noqa: BLE001 - degrade to a regular user on LDAP errors
+        logger.warning("Admin lookup failed for %s", current_user.login, exc_info=True)
+        return False
 
 
 def is_optional_admin(

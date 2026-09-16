@@ -15,7 +15,11 @@ from app.core.deps import (
     get_experiments_service,
     get_nodes_service,
 )
-from app.core.security import get_admin_user, get_current_user
+from app.core.security import (
+    get_admin_user,
+    get_current_user,
+    is_current_user_admin,
+)
 from app.main import app
 from app.schemas.user import User
 
@@ -40,6 +44,7 @@ def as_user(client):
     app.dependency_overrides[get_admin_user] = lambda: (_ for _ in ()).throw(
         HTTPException(403, "Admin role required")
     )
+    app.dependency_overrides[is_current_user_admin] = lambda: False
     return client
 
 
@@ -47,6 +52,7 @@ def as_user(client):
 def as_admin(client):
     app.dependency_overrides[get_current_user] = lambda: _ADMIN
     app.dependency_overrides[get_admin_user] = lambda: _ADMIN
+    app.dependency_overrides[is_current_user_admin] = lambda: True
     return client
 
 
@@ -928,3 +934,37 @@ class TestSendLoadProfileNodes:
             files={"profile.json": ("profile.json", b"{}", "application/json")},
         )
         assert r.status_code == 500
+
+
+class TestAdminFlag:
+    """Admins may read/stop other users' experiments (Java isUserInRole)."""
+
+    def test_token_as_admin_passes_admin_flag(self, as_admin):
+        svc = AsyncMock()
+        svc.get_experiment_wstoken.return_value = {"token": "t"}
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_admin.get("/experiments/42/token")
+        assert r.status_code == 200
+        assert svc.get_experiment_wstoken.call_args[0][2] is True
+
+    def test_token_as_user_passes_false(self, as_user):
+        svc = AsyncMock()
+        svc.get_experiment_wstoken.return_value = {"token": "t"}
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.get("/experiments/42/token")
+        assert r.status_code == 200
+        assert svc.get_experiment_wstoken.call_args[0][2] is False
+
+    def test_get_experiment_as_admin(self, as_admin):
+        svc = AsyncMock()
+        svc.get_experiment.return_value = {"id": 42}
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        assert as_admin.get("/experiments/42").status_code == 200
+        assert svc.get_experiment.call_args[0][2] is True
+
+    def test_stop_experiment_as_admin(self, as_admin):
+        svc = AsyncMock()
+        svc.stop_experiment.return_value = {}
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        assert as_admin.delete("/experiments/42").status_code == 200
+        assert svc.stop_experiment.call_args[0][2] is True

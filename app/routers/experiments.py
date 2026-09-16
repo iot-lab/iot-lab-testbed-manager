@@ -11,7 +11,7 @@ from app.core.deps import (
     get_experiments_service,
     get_nodes_service,
 )
-from app.core.security import get_admin_user, get_current_user
+from app.core.security import get_admin_user, get_current_user, is_current_user_admin
 from app.schemas.user import User
 from app.services.experiment_service import ExperimentService
 from app.services.experiments_service import ExperimentsService
@@ -215,10 +215,11 @@ async def get_experiments(
 async def get_experiment_wstoken(
     id: int,
     current_user: User = Depends(get_current_user),
+    admin: bool = Depends(is_current_user_admin),
     service: ExperimentService = Depends(get_experiment_service),
 ):
     try:
-        return await service.get_experiment_wstoken(id, current_user.login or "", False)
+        return await service.get_experiment_wstoken(id, current_user.login or "", admin)
     except Exception as exc:
         raise _err(exc)
 
@@ -242,11 +243,12 @@ async def get_experiment_archive(
 async def get_experiment_deployment(
     id: int,
     current_user: User = Depends(get_current_user),
+    admin: bool = Depends(is_current_user_admin),
     service: ExperimentService = Depends(get_experiment_service),
 ):
     try:
         return await service.get_experiment_deployment(
-            id, current_user.login or "", False
+            id, current_user.login or "", admin
         )
     except Exception as exc:
         raise _err(exc)
@@ -290,10 +292,11 @@ async def get_experiment_nodes_ids(
 async def get_experiment_nodes(
     id: int,
     current_user: User = Depends(get_current_user),
+    admin: bool = Depends(is_current_user_admin),
     service: ExperimentService = Depends(get_experiment_service),
 ):
     try:
-        nodes = await service.get_experiment_nodes(id, current_user.login or "", False)
+        nodes = await service.get_experiment_nodes(id, current_user.login or "", admin)
         return {"items": nodes}
     except Exception as exc:
         raise _err(exc)
@@ -303,10 +306,11 @@ async def get_experiment_nodes(
 async def get_experiment(
     id: int,
     current_user: User = Depends(get_current_user),
+    admin: bool = Depends(is_current_user_admin),
     service: ExperimentService = Depends(get_experiment_service),
 ):
     try:
-        return await service.get_experiment(id, current_user.login or "", False)
+        return await service.get_experiment(id, current_user.login or "", admin)
     except Exception as exc:
         raise _err(exc)
 
@@ -385,10 +389,11 @@ async def submit_experiment_as_user(
 async def stop_experiment(
     id: int,
     current_user: User = Depends(get_current_user),
+    admin: bool = Depends(is_current_user_admin),
     service: ExperimentService = Depends(get_experiment_service),
 ):
     try:
-        return await service.stop_experiment(id, current_user.login or "", False)
+        return await service.stop_experiment(id, current_user.login or "", admin)
     except Exception as exc:
         raise _err(exc)
 
