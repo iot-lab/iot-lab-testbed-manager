@@ -477,7 +477,7 @@ class OarClient:
         try:
             rows = await self._pg.fetch(_JOBS_SQL, start_s, stop_s, start_s, stop_s)
         except Exception as exc:
-            raise OarException("PostgresqlClient DB error") from exc
+            raise OarException(f"PostgresqlClient DB error: {exc}") from exc
 
         api_time = await self._get_api_timestamp()
         await self._get_resources_by_id()
@@ -537,7 +537,7 @@ class OarClient:
         try:
             rows = await self._pg.fetch(_NODES_SQL, stop_s, start_s, now_s)
         except Exception as exc:
-            raise OarException("PostgresqlClient DB error") from exc
+            raise OarException(f"PostgresqlClient DB error: {exc}") from exc
 
         result = []
         for row in rows:
