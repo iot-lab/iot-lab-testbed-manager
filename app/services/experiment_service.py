@@ -285,6 +285,23 @@ async def _dispatch_get(
     return merged
 
 
+def _script_sites(sites: list[str], exp_nodes: set[str]) -> set[str]:
+    """Sites targeted by a script kill/status request.
+
+    An empty list means every site of the experiment; a site may be given as
+    "grenoble" or "grenoble.iot-lab.info" and must belong to the experiment
+    (Java SiteAssociations.checkSiteAssociations).
+    """
+    exp_sites = set(nodes_by_site(list(exp_nodes)).keys())
+    if not sites:
+        return exp_sites
+    wanted = {s.split(".")[0] for s in sites}
+    unknown = wanted - exp_sites
+    if unknown:
+        raise ValueError(f"Invalid sites {sorted(unknown)} for the experiment")
+    return wanted
+
+
 # ─── service class ───────────────────────────────────────────────────────────
 
 
@@ -645,7 +662,7 @@ class ExperimentService:
         return await _dispatch_put(
             self._site_map(),
             f"experiments/{exp_id}/script?kill",
-            set(sites),
+            _script_sites(sites, job.nodes or set()),
         )
 
     async def get_experiment_scripts_status(
@@ -659,5 +676,5 @@ class ExperimentService:
         return await _dispatch_get(
             self._site_map(),
             f"experiments/{exp_id}/script?status",
-            set(sites),
+            _script_sites(sites, job.nodes or set()),
         )

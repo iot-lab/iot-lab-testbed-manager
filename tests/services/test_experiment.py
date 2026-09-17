@@ -1018,6 +1018,40 @@ class TestKillExperimentScripts:
             await svc.kill_experiment_scripts(42, ["grenoble"], "alice")
 
 
+class TestScriptSites:
+    """An empty sites list targets every site of the experiment (Java
+    checkSiteAssociations); given sites must belong to it."""
+
+    async def test_empty_sites_means_all_experiment_sites(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(
+            nodes=["m3-1.grenoble.iot-lab.info", "m3-1.lille.iot-lab.info"]
+        )
+        with patch(
+            "app.services.experiment_service._dispatch_get",
+            new_callable=AsyncMock,
+        ) as mock_get:
+            mock_get.return_value = {}
+            await svc.get_experiment_scripts_status(42, [], "alice")
+        assert mock_get.await_args[0][2] == {"grenoble", "lille"}
+
+    async def test_site_given_with_domain(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(
+            nodes=["m3-1.grenoble.iot-lab.info", "m3-1.lille.iot-lab.info"]
+        )
+        with patch(
+            "app.services.experiment_service._dispatch_put",
+            new_callable=AsyncMock,
+        ) as mock_put:
+            mock_put.return_value = {}
+            await svc.kill_experiment_scripts(42, ["lille.iot-lab.info"], "alice")
+        assert mock_put.await_args[0][2] == {"lille"}
+
+    async def test_unknown_site_rejected(self, svc, oar):
+        oar.get_job_details.return_value = _make_job()
+        with pytest.raises(ValueError, match="Invalid sites"):
+            await svc.get_experiment_scripts_status(42, ["paris"], "alice")
+
+
 class TestGetExperimentScriptsStatus:
     async def test_dispatches_get(self, svc, oar):
         oar.get_job_details.return_value = _make_job()
