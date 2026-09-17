@@ -493,6 +493,33 @@ class TestParseMultipartNonFileField:
 
 
 class TestRunExperimentScripts:
+    def test_cli_part_names(self, as_user):
+        """iotlab-experiment names the associations script.json and adds the
+        script file under its own name."""
+        svc = AsyncMock()
+        svc.run_experiment_scripts.return_value = {"grenoble": "ok"}
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        assoc = {"script": [{"scriptname": "exp.sh", "sites": ["grenoble"]}]}
+        r = as_user.post(
+            "/experiments/42/scripts/run",
+            files={
+                "exp.sh": (
+                    "exp.sh",
+                    b"#!/bin/sh\necho hi\n",
+                    "application/octet-stream",
+                ),
+                "script.json": (
+                    "script.json",
+                    json.dumps(assoc).encode(),
+                    "application/json",
+                ),
+            },
+        )
+        assert r.status_code == 200
+        args = svc.run_experiment_scripts.call_args[0]
+        assert json.loads(args[1]) == assoc
+        assert list(args[2]) == ["exp.sh"]
+
     def test_success(self, as_user):
         svc = AsyncMock()
         svc.run_experiment_scripts.return_value = {"grenoble": "ok"}

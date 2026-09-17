@@ -432,7 +432,17 @@ async def run_experiment_scripts(
 ):
     try:
         parts = await _parse_multipart(request)
-        site_assoc_json = parts.pop("siteassoc.json", None)
+        # siteassoc.json from the Java-era clients, script.json from
+        # iotlab-experiment; otherwise the part holding the associations object
+        site_assoc_json = parts.pop("siteassoc.json", None) or parts.pop(
+            "script.json", None
+        )
+        if site_assoc_json is None:
+            site_assoc_json = _pop_json_part(
+                parts,
+                lambda d: isinstance(d, dict)
+                and ("script" in d or "scriptconfig" in d),
+            )
         if site_assoc_json is None:
             raise HTTPException(
                 status.HTTP_400_BAD_REQUEST, detail="Missing siteassoc.json"
