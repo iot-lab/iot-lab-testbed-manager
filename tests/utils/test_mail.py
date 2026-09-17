@@ -19,6 +19,8 @@ def mock_aiosmtplib_send(monkeypatch):
 
     async def _fake_send(msg, **kwargs):
         calls.append({"msg": msg, **kwargs})
+        # aiosmtplib.send returns (errors, response line)
+        return {}, "250 2.0.0 Ok: queued as 4TEST"
 
     monkeypatch.setattr("app.utils.mail.aiosmtplib.send", _fake_send)
     return calls
@@ -181,3 +183,16 @@ class TestSendTemplateEmail:
                 template_name="nonexistent.vm",
                 context={},
             )
+
+
+class TestSendEmailLogsRelayResponse:
+    @pytest.mark.anyio
+    async def test_queue_id_logged(self, mock_aiosmtplib_send, caplog):
+        import logging
+
+        from app.utils.mail import send_email
+
+        with caplog.at_level(logging.INFO, logger="app.utils.mail"):
+            await send_email("smtp", 25, "admin@x", "subj", "body", "to@x")
+        assert "queued as 4TEST" in caplog.text
+        assert "to@x" in caplog.text

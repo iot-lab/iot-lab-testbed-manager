@@ -44,10 +44,13 @@ async def send_email(
     msg["From"] = admin_email
     msg["To"] = to_address
     try:
-        await aiosmtplib.send(msg, hostname=smtp_host, port=smtp_port)
+        _, response = await aiosmtplib.send(msg, hostname=smtp_host, port=smtp_port)
     except Exception as exc:
         logger.error("Failed to send email to %s: %s", to_address, exc)
         raise
+    # The relay's acceptance line carries its queue id, needed to trace a
+    # message that was accepted but never delivered.
+    logger.info("Email sent to %s (%s): %s", to_address, subject, response)
 
 
 async def send_template_email(
