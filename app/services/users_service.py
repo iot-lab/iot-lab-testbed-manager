@@ -109,7 +109,7 @@ class UsersService:
         try:
             return self._ldap.get_user(user_login)
         except LdapException as exc:
-            raise RuntimeError(f"User doesn't exist: {user_login}") from exc
+            raise FileNotFoundError(f"User doesn't exist: {user_login}") from exc
 
     async def create_user(
         self,

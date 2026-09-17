@@ -51,7 +51,7 @@ class TestUsersServiceSync:
 
         ldap_client.get_user.side_effect = LdapException("not found")
         svc = UsersService(ldap_client, tmp_settings)
-        with pytest.raises(RuntimeError, match="doesn't exist"):
+        with pytest.raises(FileNotFoundError, match="doesn't exist"):
             svc.get_user("missing")
 
     def test_get_ssh_keys(self, tmp_settings, ldap_client):
