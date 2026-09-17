@@ -327,7 +327,12 @@ async def _parse_exp_multipart(
 ) -> tuple[bytes, dict[str, bytes], dict[str, bytes]]:
     """Parse experiment submission multipart into (exp_json, fw_files, script_files)."""
     parts = await _parse_multipart(request)
+    # The webportal names the description experiment.json, the CLI
+    # new_exp.json; the Java service found it by content. Known names first,
+    # then any part holding a JSON object.
     exp_json = parts.pop("experiment.json", None) or parts.pop("experiment", None)
+    if exp_json is None:
+        exp_json = _pop_json_part(parts, lambda d: isinstance(d, dict))
     if exp_json is None:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, detail="Missing experiment.json"

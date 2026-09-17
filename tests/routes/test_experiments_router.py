@@ -308,6 +308,32 @@ class TestSubmitExperiment:
         )
         assert r.status_code == 400
 
+    def test_cli_part_name(self, as_user):
+        """iotlab-experiment names the description new_exp.json: the part is
+        found by content, and the firmware part is not mistaken for it."""
+        svc = AsyncMock()
+        svc.submit_experiment.return_value = {"id": 124}
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.post(
+            "/experiments",
+            files={
+                "fw.elf": (
+                    "fw.elf",
+                    b"\x7fELF" + b"\x00" * 8,
+                    "application/octet-stream",
+                ),
+                "new_exp.json": (
+                    "new_exp.json",
+                    json.dumps(self._exp).encode(),
+                    "application/json",
+                ),
+            },
+        )
+        assert r.status_code == 200
+        exp_json, fw_files, _ = svc.submit_experiment.call_args[0][:3]
+        assert json.loads(exp_json) == self._exp
+        assert list(fw_files) == ["fw.elf"]
+
     def test_500_on_exception(self, as_user):
         svc = AsyncMock()
         svc.submit_experiment.side_effect = RuntimeError("oar error")
