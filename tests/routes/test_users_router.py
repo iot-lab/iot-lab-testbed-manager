@@ -169,6 +169,40 @@ class TestCreateUser:
         created = svc.create_user.await_args.args[0]
         assert created.status == "active"
 
+    def test_admin_creates_batch_accounts(self, client):
+        """?nbusers=N: <login>1..N, names = login, @iot-lab.info, batch group."""
+        svc = MagicMock()
+        svc.create_users_bulk = AsyncMock(
+            side_effect=lambda users: [
+                u.model_copy(update={"status": "active"}) for u in users
+            ]
+        )
+        app.dependency_overrides[is_optional_admin] = lambda: True
+        app.dependency_overrides[get_users_service] = lambda: svc
+        r = client.post(
+            "/users?nbusers=3",
+            json={"login": "test", "organization": "Inria", "groups": ["demo"]},
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert [u["login"] for u in body] == ["test1", "test2", "test3"]
+        generated = svc.create_users_bulk.await_args.args[0]
+        assert generated[0].firstName == "test1"
+        assert generated[0].lastName == "test1"
+        assert generated[0].email == "test1@iot-lab.info"
+        assert generated[0].organization == "Inria"
+        assert generated[0].groups == {"demo", "training"}
+        assert generated[2].login == "test3"
+        svc.create_user.assert_not_called()
+
+    def test_batch_accounts_refused_to_non_admin(self, client):
+        svc = MagicMock()
+        app.dependency_overrides[is_optional_admin] = lambda: False
+        app.dependency_overrides[get_users_service] = lambda: svc
+        r = client.post("/users?nbusers=2", json={"login": "test"})
+        assert r.status_code == 405
+        svc.create_users_bulk.assert_not_called()
+
     def test_anonymous_self_registers_inactive_account(self, client):
         svc = MagicMock()
         svc.create_user = AsyncMock(return_value=User(login="alice", status="inactive"))

@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     ldap_user_web_dn: str
     ldap_user_web_password: str
     ldap_user_uid_number_min: int = 20000
+    # Group given to accounts created in batch (POST /users?nbusers=N)
+    ldap_group_batch_name: str = "training"
     ldap_user_gid_number: str
     ldap_user_quota_nfs: str = ""
     ldap_user_home_path: str
