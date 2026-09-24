@@ -17,6 +17,15 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 logger = logging.getLogger(__name__)
 
 
+def error_detail(exc: Exception) -> str:
+    """Message of an exception, falling back to its type.
+
+    Some exceptions carry no message at all (httpx timeouts, for instance),
+    which would answer 500 with an empty detail and log nothing usable.
+    """
+    return str(exc) or type(exc).__name__
+
+
 def error_body(code: int, message: str) -> dict:
     return {"code": code, "message": message, "detail": message}
 

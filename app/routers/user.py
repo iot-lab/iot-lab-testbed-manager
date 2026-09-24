@@ -6,6 +6,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, status
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.deps import get_users_service
+from app.core.errors import error_detail
 from app.core.security import get_current_user
 from app.schemas.user import NewPassword, User
 from app.services.users_service import UsersService
@@ -18,12 +19,14 @@ def _err(exc: Exception) -> HTTPException:
     if isinstance(exc, StarletteHTTPException):
         return exc
     if isinstance(exc, PermissionError):
-        return HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc))
+        return HTTPException(status.HTTP_403_FORBIDDEN, detail=error_detail(exc))
     if isinstance(exc, (ValueError, IndexError)):
-        return HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        return HTTPException(status.HTTP_400_BAD_REQUEST, detail=error_detail(exc))
     if isinstance(exc, FileNotFoundError):
-        return HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
-    return HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))
+        return HTTPException(status.HTTP_404_NOT_FOUND, detail=error_detail(exc))
+    return HTTPException(
+        status.HTTP_500_INTERNAL_SERVER_ERROR, detail=error_detail(exc)
+    )
 
 
 @router.get("/keys")

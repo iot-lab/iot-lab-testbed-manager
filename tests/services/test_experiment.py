@@ -612,9 +612,7 @@ class TestSubmitExperiment:
             await svc.submit_experiment(exp.model_dump_json().encode(), {}, {}, "alice")
         oar.submit_job.assert_not_called()
 
-    async def test_library_firmware_saved_with_experiment(
-        self, svc, oar, svc_settings
-    ):
+    async def test_library_firmware_saved_with_experiment(self, svc, oar, svc_settings):
         """An association naming a firmware of the user's library (not
         uploaded) is renamed to <md5>_<file> and saved in the experiment
         directory so that the start request can ship it to the sites."""
@@ -1073,3 +1071,31 @@ class TestGetExperimentScriptsStatus:
         oar.get_job_details.return_value = _make_job(state="Terminated")
         with pytest.raises(ValueError, match="not allowed"):
             await svc.get_experiment_scripts_status(42, ["grenoble"], "alice")
+
+
+class TestSiteManagerErrors:
+    """A failing site manager call names the site and the cause."""
+
+    async def test_dispatch_put_names_the_site(self):
+        import httpx
+
+        from app.services.experiment_service import SiteManagerError, _dispatch_put
+
+        with patch("app.services.experiment_service._site_client") as client:
+            client.return_value.put = AsyncMock(side_effect=httpx.ReadTimeout(""))
+            with pytest.raises(SiteManagerError, match="grenoble") as excinfo:
+                await _dispatch_put(
+                    {"grenoble": "http://grenoble:8080/eh"}, "nodes", {"grenoble"}
+                )
+        # the timeout carries no message: the type must show up
+        assert "ReadTimeout" in str(excinfo.value)
+
+    async def test_dispatch_get_reports_an_invalid_answer(self):
+        from app.services.experiment_service import SiteManagerError, _dispatch_get
+
+        with patch("app.services.experiment_service._site_client") as client:
+            client.return_value.get = AsyncMock(return_value="not json")
+            with pytest.raises(SiteManagerError, match="lille"):
+                await _dispatch_get(
+                    {"lille": "http://lille:8080/eh"}, "nodes", {"lille"}
+                )

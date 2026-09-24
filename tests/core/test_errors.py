@@ -53,3 +53,19 @@ class TestEmptyPassword:
         app.dependency_overrides.clear()
         r = TestClient(app).get("/user", auth=("alice", ""))
         assert r.status_code == 401
+
+
+class TestErrorDetail:
+    def test_message_used_when_present(self):
+        from app.core.errors import error_detail
+
+        assert error_detail(ValueError("bad nodes")) == "bad nodes"
+
+    def test_type_used_when_the_exception_has_no_message(self):
+        """httpx timeouts carry no message: without the fallback the API
+        answers 500 with an empty detail and the log says nothing."""
+        import httpx
+
+        from app.core.errors import error_detail
+
+        assert error_detail(httpx.ReadTimeout("")) == "ReadTimeout"

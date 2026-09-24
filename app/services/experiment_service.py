@@ -199,6 +199,30 @@ def _site_client(url: str) -> RestClient:
     return RestClient(url, timeout=SITE_MANAGER_TIMEOUT)
 
 
+class SiteManagerError(Exception):
+    """A site manager call failed; names the site and the cause.
+
+    httpx timeouts carry no message, so the exception type is used when the
+    cause has none: without it the API answers 500 with an empty detail.
+    """
+
+    def __init__(self, site: str, url: str, exc: Exception) -> None:
+        cause = str(exc) or type(exc).__name__
+        super().__init__(f"site manager {site} ({url}): {cause}")
+
+
+async def _site_call(site: str, url: str, call) -> dict[str, dict[str, str]]:
+    """Run one site manager call and parse its result."""
+    try:
+        raw = await call(_site_client(url))
+    except Exception as exc:
+        raise SiteManagerError(site, url, exc) from exc
+    try:
+        return json.loads(raw)
+    except (ValueError, TypeError) as exc:
+        raise SiteManagerError(site, url, exc) from exc
+
+
 async def _dispatch_multipart(
     site_manager_map: dict[str, str],
     path: str,
@@ -210,8 +234,9 @@ async def _dispatch_multipart(
         url = site_manager_map.get(site, "")
         if not url:
             continue
-        raw = await _site_client(url).post_multipart(path, files, params=params)
-        data: dict[str, dict[str, str]] = json.loads(raw)
+        data = await _site_call(
+            site, url, lambda c: c.post_multipart(path, files, params=params)
+        )
         for k, v in data.items():
             merged.setdefault(k, {}).update(v)
     return merged
@@ -227,8 +252,7 @@ async def _dispatch_post(
         url = site_manager_map.get(site, "")
         if not url:
             continue
-        raw = await _site_client(url).post(path, body)
-        data: dict[str, dict[str, str]] = json.loads(raw)
+        data = await _site_call(site, url, lambda c: c.post(path, body))
         for k, v in data.items():
             merged.setdefault(k, {}).update(v)
     return merged
@@ -244,8 +268,7 @@ async def _dispatch_put(
         url = site_manager_map.get(site, "")
         if not url:
             continue
-        raw = await _site_client(url).put(path)
-        data: dict[str, dict[str, str]] = json.loads(raw)
+        data = await _site_call(site, url, lambda c: c.put(path))
         for k, v in data.items():
             merged.setdefault(k, {}).update(v)
     return merged
@@ -261,8 +284,7 @@ async def _dispatch_delete(
         url = site_manager_map.get(site, "")
         if not url:
             continue
-        raw = await _site_client(url).delete(path)
-        data: dict[str, dict[str, str]] = json.loads(raw)
+        data = await _site_call(site, url, lambda c: c.delete(path))
         for k, v in data.items():
             merged.setdefault(k, {}).update(v)
     return merged
@@ -278,8 +300,7 @@ async def _dispatch_get(
         url = site_manager_map.get(site, "")
         if not url:
             continue
-        raw = await _site_client(url).get(path)
-        data: dict[str, dict[str, str]] = json.loads(raw)
+        data = await _site_call(site, url, lambda c: c.get(path))
         for k, v in data.items():
             merged.setdefault(k, {}).update(v)
     return merged
