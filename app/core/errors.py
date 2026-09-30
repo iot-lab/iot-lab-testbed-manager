@@ -34,11 +34,37 @@ def _message(detail: object) -> str:
     return detail if isinstance(detail, str) else str(detail)
 
 
+def _cause(exc: BaseException) -> BaseException | None:
+    return exc.__cause__ or exc.__context__
+
+
+def _log_http_exception(request: Request, exc: StarletteHTTPException) -> None:
+    """Log an error response with what is needed to understand it.
+
+    Server errors come with the traceback of the exception they were raised
+    from: the services wrap the real cause in a generic message ("Get OAR job
+    details error"), which alone tells nothing. Client errors are logged in
+    one line so that support can see why a request was refused; 401 is left
+    to the access log, every anonymous probe would log one.
+    """
+    where = f"{request.method} {request.url.path}"
+    if exc.status_code >= 500:
+        cause = _cause(exc)
+        logger.error(
+            "%s -> %d %s",
+            where,
+            exc.status_code,
+            exc.detail,
+            exc_info=(type(cause), cause, cause.__traceback__) if cause else None,
+        )
+    elif exc.status_code != status.HTTP_401_UNAUTHORIZED:
+        logger.info("%s -> %d %s", where, exc.status_code, exc.detail)
+
+
 async def http_exception_handler(
     request: Request, exc: StarletteHTTPException
 ) -> JSONResponse:
-    if exc.status_code >= 500:
-        logger.error("%s %s -> %s", request.method, request.url.path, exc.detail)
+    _log_http_exception(request, exc)
     return JSONResponse(
         status_code=exc.status_code,
         content=error_body(exc.status_code, _message(exc.detail)),
@@ -50,6 +76,12 @@ async def validation_exception_handler(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
     code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    # Location and message only: the rejected input may hold a password
+    problems = [
+        f"{'.'.join(str(p) for p in err.get('loc', ()))}: {err.get('msg', '')}"
+        for err in exc.errors()
+    ]
+    logger.info("%s %s -> %d %s", request.method, request.url.path, code, problems)
     return JSONResponse(
         status_code=code,
         content={

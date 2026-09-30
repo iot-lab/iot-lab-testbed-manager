@@ -259,7 +259,9 @@ class OarClient:
             )
             data = json.loads(raw)
             return {"id": int(data["id"])}
-        except (RestClientError, KeyError, ValueError, json.JSONDecodeError) as exc:
+        except RestClientError as exc:
+            raise OarException(_parse_oar_error(exc.body)) from exc
+        except (KeyError, ValueError, json.JSONDecodeError) as exc:
             raise OarException(_parse_oar_error(str(exc))) from exc
 
     async def stop_job(self, exp_id: int, user_login: str) -> dict:

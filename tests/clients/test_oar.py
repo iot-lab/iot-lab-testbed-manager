@@ -225,6 +225,26 @@ class TestOarClient:
             await client.submit_job(exp, "alice")
 
     @pytest.mark.anyio
+    async def test_submit_job_error_reports_the_oar_body(self, oar_settings):
+        """The user sees OAR's reason, not the method/URL/status of the log."""
+        from app.schemas.experiment import PhysicalNodesExperiment
+
+        client = OarClient(oar_settings)
+        client._rest = AsyncMock()
+        client._rest.post.side_effect = RestClientError(
+            "POST http://oar/jobs -> 400 Bad Request: quota exceeded",
+            status_code=400,
+            body="quota exceeded",
+        )
+        exp = MagicMock(spec=PhysicalNodesExperiment)
+        exp.duration = 5
+        exp.name = None
+        exp.reservation = None
+        exp.get_nodes_string.return_value = "n"
+        with pytest.raises(OarException, match="^quota exceeded$"):
+            await client.submit_job(exp, "alice")
+
+    @pytest.mark.anyio
     async def test_stop_job_success(self, oar_settings):
         client = OarClient(oar_settings)
         client._rest = AsyncMock()

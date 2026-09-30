@@ -5,7 +5,40 @@ import httpx
 
 
 class RestClientError(Exception):
-    pass
+    """A REST call answered an unexpected status.
+
+    The message names the method, URL, status and the start of the body so
+    that a log line is enough to tell which backend refused what and why;
+    ``body`` keeps the full response text (OAR puts its reason there).
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        body: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.body = message if body is None else body
+
+
+# Enough of an error body to see the reason without flooding the log
+_BODY_EXCERPT = 300
+
+
+def _check(r: httpx.Response, ok: tuple[int, ...]) -> str:
+    if r.status_code in ok:
+        return r.text
+    body = r.text
+    message = f"{r.request.method} {r.request.url} -> {r.status_code} {r.reason_phrase}"
+    if body:
+        excerpt = body[:_BODY_EXCERPT]
+        if len(body) > _BODY_EXCERPT:
+            excerpt += "..."
+        message += f": {excerpt}"
+    raise RestClientError(message, status_code=r.status_code, body=body)
 
 
 # The OAR API needs well over httpx's default 5s to serve the full resources
@@ -52,9 +85,7 @@ class RestClient:
         r = await _get_client().get(
             f"{self._base}/{path}", headers=headers or {}, timeout=self._timeout
         )
-        if r.status_code != 200:
-            raise RestClientError(f"{r.reason_phrase}: {path}")
-        return r.text
+        return _check(r, (200,))
 
     async def post(self, path: str, json_body: str, headers: dict | None = None) -> str:
         h = {"Content-Type": "application/json", **(headers or {})}
@@ -64,23 +95,17 @@ class RestClient:
             headers=h,
             timeout=self._timeout,
         )
-        if r.status_code not in (200, 201):
-            raise RestClientError(r.text)
-        return r.text
+        return _check(r, (200, 201))
 
     async def put(self, path: str) -> str:
         r = await _get_client().put(f"{self._base}/{path}", timeout=self._timeout)
-        if r.status_code not in (200, 202):
-            raise RestClientError(f"{r.reason_phrase}: {path}")
-        return r.text
+        return _check(r, (200, 202))
 
     async def delete(self, path: str, headers: dict | None = None) -> str:
         r = await _get_client().delete(
             f"{self._base}/{path}", headers=headers or {}, timeout=self._timeout
         )
-        if r.status_code not in (200, 202):
-            raise RestClientError(f"{r.reason_phrase}: {path}")
-        return r.text
+        return _check(r, (200, 202))
 
     async def post_multipart(
         self,
@@ -98,6 +123,4 @@ class RestClient:
         if params:
             url += ("&" if "?" in url else "?") + urlencode(params)
         r = await _get_client().post(url, files=httpx_files, timeout=self._timeout)
-        if r.status_code != 200:
-            raise RestClientError(f"{r.reason_phrase}: {path}")
-        return r.text
+        return _check(r, (200,))

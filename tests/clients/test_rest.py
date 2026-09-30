@@ -226,3 +226,41 @@ class TestTimeout:
             await client.get("experiments/1/script?status")
             sent = route.calls[0].request
             assert sent.extensions["timeout"]["read"] == 480.0
+
+
+class TestRestClientErrorMessage:
+    @pytest.mark.anyio
+    async def test_message_names_method_url_status_and_body(self):
+        import httpx
+        import respx
+
+        with respx.mock:
+            respx.get("http://oar/api/jobs/1.json").mock(
+                return_value=httpx.Response(503, text="OAR database down")
+            )
+            with pytest.raises(RestClientError) as info:
+                await RestClient("http://oar/api").get("jobs/1.json")
+        message = str(info.value)
+        assert "GET http://oar/api/jobs/1.json" in message
+        assert "503 Service Unavailable" in message
+        assert "OAR database down" in message
+        assert info.value.status_code == 503
+
+    @pytest.mark.anyio
+    async def test_long_body_is_truncated_in_message_but_kept(self):
+        import httpx
+        import respx
+
+        body = "x" * 1000
+        with respx.mock:
+            respx.post("http://oar/api/jobs").mock(
+                return_value=httpx.Response(400, text=body)
+            )
+            with pytest.raises(RestClientError) as info:
+                await RestClient("http://oar/api").post("jobs", "{}")
+        assert str(info.value).endswith("...")
+        assert len(str(info.value)) < 500
+        assert info.value.body == body
+
+    def test_plain_message_is_the_body(self):
+        assert RestClientError("quota exceeded").body == "quota exceeded"

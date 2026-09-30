@@ -69,3 +69,54 @@ class TestErrorDetail:
         from app.core.errors import error_detail
 
         assert error_detail(httpx.ReadTimeout("")) == "ReadTimeout"
+
+
+class TestErrorLogging:
+    def teardown_method(self):
+        app.dependency_overrides.clear()
+
+    def test_server_error_logs_the_wrapped_cause_traceback(self, caplog):
+        import logging
+
+        svc = MagicMock()
+        try:
+            raise ConnectionError("oar unreachable")
+        except ConnectionError as cause:
+            wrapped = RuntimeError("Get firmware error")
+            wrapped.__cause__ = cause
+        svc.get_firmware.side_effect = wrapped
+        app.dependency_overrides[get_firmware_service] = lambda: svc
+        with caplog.at_level(logging.ERROR, logger="app.core.errors"):
+            r = _client().get("/firmwares/x")
+        assert r.status_code == 500
+        assert "GET /firmwares/x -> 500 Get firmware error" in caplog.text
+        assert "ConnectionError: oar unreachable" in caplog.text
+
+    def test_client_error_is_logged_at_info(self, caplog):
+        import logging
+
+        svc = MagicMock()
+        svc.get_firmware.side_effect = FileNotFoundError("Firmware x doesn't exist")
+        app.dependency_overrides[get_firmware_service] = lambda: svc
+        with caplog.at_level(logging.INFO, logger="app.core.errors"):
+            _client().get("/firmwares/x")
+        records = [r for r in caplog.records if r.name == "app.core.errors"]
+        assert records[0].levelno == logging.INFO
+        assert "404 Firmware x doesn't exist" in records[0].getMessage()
+
+    def test_unauthenticated_is_not_logged(self, caplog):
+        import logging
+
+        with caplog.at_level(logging.INFO, logger="app.core.errors"):
+            TestClient(app).get("/user")
+        assert not [r for r in caplog.records if r.name == "app.core.errors"]
+
+    def test_validation_error_logs_location_not_input(self, caplog):
+        import logging
+
+        with caplog.at_level(logging.INFO, logger="app.core.errors"):
+            _client().get("/experiments/not-an-int")
+        records = [r for r in caplog.records if r.name == "app.core.errors"]
+        problems = records[0].getMessage().split("->", 1)[1]
+        assert "path.id" in problems
+        assert "not-an-int" not in problems
