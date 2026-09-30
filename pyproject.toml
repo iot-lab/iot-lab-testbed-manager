@@ -43,6 +43,8 @@ dependencies = [
     "pytest-cov",
     "anyio[trio]>=4.0.0",
     "httpx>=0.28.0",
+    # starlette.testclient deprecates httpx in favor of httpx2
+    "httpx2",
     "respx>=0.21.0",
     "coverage>=7.0.0",
 ]
