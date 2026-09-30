@@ -87,6 +87,39 @@ async def _send_tmpl(
     )
 
 
+# ─── logging helpers ──────────────────────────────────────────────────────────
+
+# Long enough for any identity field, short enough for the motivations text
+_CHANGE_VALUE_MAX = 60
+
+
+def _change_value(value: object) -> str:
+    if isinstance(value, (set, frozenset)):
+        value = sorted(value)
+    text = repr(value)
+    if len(text) > _CHANGE_VALUE_MAX:
+        text = text[:_CHANGE_VALUE_MAX] + "..."
+    return text
+
+
+def _user_changes(old_user: User, mod_user: User) -> str:
+    """Fields set in `mod_user` that differ from `old_user`, as old -> new.
+
+    The password and SSH keys are left out, they have their own log lines.
+    """
+    changes = [
+        f"{field} {_change_value(getattr(old_user, field, None))} -> "
+        f"{_change_value(value)}"
+        for field, value in sorted(
+            mod_user.model_dump(
+                exclude_none=True, exclude={"login", "password", "sshkeys"}
+            ).items()
+        )
+        if getattr(old_user, field, None) != value
+    ]
+    return ", ".join(changes) or "no change"
+
+
 # ─── service class ────────────────────────────────────────────────────────────
 
 
@@ -228,19 +261,18 @@ class UsersService:
             raise RuntimeError("Create users error") from exc
         return created_list
 
-    async def modify_user(self, mod_user: User) -> None:
+    async def modify_user(self, mod_user: User, by: str | None = None) -> None:
+        """Apply the fields set in `mod_user`; `by` is the login of the author."""
         try:
             mod_user.validate_fields()
             old_user = self._ldap.get_user(mod_user.login or "")
             self._ldap.modify_user(mod_user)
-            changes = {
-                field: value
-                for field, value in mod_user.model_dump(
-                    exclude_none=True, exclude={"password", "sshkeys"}
-                ).items()
-                if field != "login" and getattr(old_user, field, None) != value
-            }
-            logger.info("User %s modified: %s", mod_user.login, sorted(changes))
+            logger.info(
+                "User %s modified by %s: %s",
+                mod_user.login,
+                by or mod_user.login,
+                _user_changes(old_user, mod_user),
+            )
 
             last = mod_user.lastName or old_user.lastName or ""
             first = mod_user.firstName or old_user.firstName or ""

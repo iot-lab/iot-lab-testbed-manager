@@ -615,8 +615,47 @@ class TestUsersServiceLogging:
             await svc.modify_user(
                 User(login="alice", email="new@example.com", status="active")
             )
-        assert "User alice modified: ['email']" in caplog.text
-        assert "new@example.com" not in caplog.text
+        assert (
+            "User alice modified by alice: "
+            "email 'old@example.com' -> 'new@example.com'" in caplog.text
+        )
+        assert "status" not in caplog.text
+
+    @pytest.mark.anyio
+    async def test_modify_logs_author_and_status_change(
+        self, tmp_settings, ldap_client, caplog
+    ):
+        import logging
+
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(
+            login="alice", email="a@example.com", status="active"
+        )
+        svc = UsersService(ldap_client, tmp_settings)
+        with (
+            patch("app.services.users_service._send", new_callable=AsyncMock),
+            caplog.at_level(logging.INFO, logger="app.services.users_service"),
+        ):
+            await svc.modify_user(
+                User(login="alice", status="inactive", password="Secret-pass1"),
+                by="admin",
+            )
+        assert (
+            "User alice modified by admin: status 'active' -> 'inactive'" in caplog.text
+        )
+        assert "Secret-pass1" not in caplog.text
+
+    def test_changes_truncate_long_values_and_sort_sets(self):
+        from app.services.users_service import _user_changes
+
+        old = User(login="alice", groups={"b", "a"})
+        new = User(login="alice", motivations="x" * 200, groups={"c", "a"})
+        changes = _user_changes(old, new)
+        assert "groups ['a', 'b'] -> ['a', 'c']" in changes
+        assert "motivations None -> 'xxx" in changes
+        assert changes.endswith("...")
+        assert _user_changes(old, User(login="alice")) == "no change"
 
     @pytest.mark.anyio
     async def test_delete_is_logged(self, tmp_settings, ldap_client, caplog):

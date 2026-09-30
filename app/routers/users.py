@@ -177,7 +177,7 @@ async def modify_user(
 ):
     try:
         user.login = login
-        await service.modify_user(user)
+        await service.modify_user(user, by=admin_user.login)
     except Exception as exc:
         raise _err(exc)
 
