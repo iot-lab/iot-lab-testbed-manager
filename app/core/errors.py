@@ -75,7 +75,10 @@ async def http_exception_handler(
 async def validation_exception_handler(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
-    code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    # Literal code: Starlette renamed the constant (UNPROCESSABLE_ENTITY is
+    # deprecated) and the new name is missing from the older releases allowed
+    # by the fastapi requirement
+    code = 422
     # Location and message only: the rejected input may hold a password
     problems = [
         f"{'.'.join(str(p) for p in err.get('loc', ()))}: {err.get('msg', '')}"
