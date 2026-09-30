@@ -18,26 +18,10 @@ class TestLoggingConfig:
         line = formatter.format(record)
         assert re.match(rf"^{_TIMESTAMP} INFO \[app.test\] hello world$", line)
 
-    def test_access_format_has_timestamp(self):
-        from uvicorn.logging import AccessFormatter
-
-        fmt = logging_config()["formatters"]["access"]
-        formatter = AccessFormatter(fmt["fmt"], fmt["datefmt"], use_colors=False)
-        record = logging.LogRecord(
-            "uvicorn.access",
-            logging.INFO,
-            __file__,
-            1,
-            '%s - "%s %s HTTP/%s" %d',
-            ("10.0.0.1:1234", "GET", "/api/health", "1.1", 200),
-            None,
-        )
-        line = formatter.format(record)
-        expected = (
-            rf"^{_TIMESTAMP} INFO \[uvicorn.access\] "
-            r'10.0.0.1:1234 - "GET /api/health HTTP/1.1" 200 OK$'
-        )
-        assert re.match(expected, line)
+    def test_uvicorn_access_log_is_replaced(self):
+        loggers = logging_config("WARNING")["loggers"]
+        assert loggers["uvicorn.access"]["handlers"] == []
+        assert loggers["app.access"]["level"] == "INFO"
 
     def test_level_applies_to_root(self):
         configure_logging("DEBUG")

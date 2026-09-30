@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.clients.oar_client import OarClient
 from app.clients.postgres_client import close_pools
 from app.clients.rest_client import close_clients
+from app.core.access_log import AccessLogMiddleware
 from app.core.config import get_settings
 from app.core.errors import install_error_handlers
 from app.core.logging import configure_logging
@@ -105,6 +106,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Outermost, so that the duration covers the whole request handling
+app.add_middleware(AccessLogMiddleware)
 
 app.include_router(experiments.router)
 app.include_router(nodes.router)
