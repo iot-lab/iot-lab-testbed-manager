@@ -3,7 +3,12 @@ import logging
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
-from app.clients.ldap_client import LdapClient, LdapException
+from app.clients.ldap_client import (
+    LDAP_UNAVAILABLE_ERRORS,
+    LdapClient,
+    LdapException,
+    LdapUnavailableError,
+)
 from app.core.deps import get_ldap_client
 from app.schemas.user import User
 
@@ -11,6 +16,15 @@ logger = logging.getLogger(__name__)
 
 _basic = HTTPBasic()
 _basic_optional = HTTPBasic(auto_error=False)
+
+
+def _ldap_unavailable(login: str, exc: Exception) -> HTTPException:
+    """An LDAP outage must not look like a wrong password: log it, answer 503."""
+    logger.error("LDAP unavailable while authenticating %s: %s", login, exc)
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Authentication service unavailable",
+    )
 
 
 def get_current_user(
@@ -31,7 +45,10 @@ def get_current_user(
         resolved = ldap_client.resolve_login(login)
         ldap_client.bind_user(resolved, password)
         return ldap_client.get_user(resolved)
-    except LdapException:
+    except (LdapUnavailableError, *LDAP_UNAVAILABLE_ERRORS) as exc:
+        raise _ldap_unavailable(login, exc) from exc
+    except LdapException as exc:
+        logger.info("Authentication refused for %s: %s", login, exc)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
@@ -49,7 +66,10 @@ def get_admin_user(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Admin role required",
             )
+    except (LdapUnavailableError, *LDAP_UNAVAILABLE_ERRORS) as exc:
+        raise _ldap_unavailable(current_user.login or "", exc) from exc
     except LdapException as exc:
+        logger.warning("Admin check failed for %s: %s", current_user.login, exc)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=str(exc),
@@ -93,5 +113,8 @@ def is_optional_admin(
         resolved = ldap_client.resolve_login(login)
         ldap_client.bind_user(resolved, credentials.password)
         return ldap_client.is_user_admin(resolved)
+    except (LdapUnavailableError, *LDAP_UNAVAILABLE_ERRORS) as exc:
+        logger.error("LDAP unavailable while checking admin %s: %s", login, exc)
+        return False
     except LdapException:
         return False

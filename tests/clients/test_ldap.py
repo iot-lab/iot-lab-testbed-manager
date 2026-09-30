@@ -131,6 +131,24 @@ class TestLdapClientBindUser:
             with pytest.raises(LdapException, match="Authentication failed"):
                 client.bind_user("alice", "x")
 
+    def test_bind_user_unreachable_server_is_unavailable(self, ldap_settings):
+        """A down LDAP server must not look like a wrong password."""
+        import ldap3.core.exceptions
+
+        from app.clients.ldap_client import LdapUnavailableError
+
+        client = LdapClient(ldap_settings)
+        conn = MagicMock()
+        conn.bind.side_effect = ldap3.core.exceptions.LDAPSocketOpenError(
+            "socket connection error while opening: [Errno 111] Connection refused"
+        )
+        with (
+            patch("app.clients.ldap_client.Server"),
+            patch("app.clients.ldap_client.Connection", return_value=conn),
+        ):
+            with pytest.raises(LdapUnavailableError, match="Connection refused"):
+                client.bind_user("alice", "x")
+
     def test_bind_user_inactive_account_raises(self, ldap_settings):
         client = LdapClient(ldap_settings)
         conn = MagicMock()

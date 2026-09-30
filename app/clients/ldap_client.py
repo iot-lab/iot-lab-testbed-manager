@@ -30,6 +30,18 @@ class LdapException(Exception):
     pass
 
 
+class LdapUnavailableError(LdapException):
+    """The LDAP server could not be reached or did not answer in time."""
+
+
+# ldap3 errors meaning that the server is down or unreachable, as opposed to
+# refusing the request (bad credentials, missing entry)
+LDAP_UNAVAILABLE_ERRORS = (
+    ldap3.core.exceptions.LDAPCommunicationError,
+    ldap3.core.exceptions.LDAPResponseTimeoutError,
+)
+
+
 class LdapClient:
     def __init__(self, settings: Settings | None = None) -> None:
         self._s = settings or get_settings()
@@ -90,6 +102,10 @@ class LdapClient:
         conn = Connection(server, user=dn, password=password, auto_bind=False)
         try:
             bound = conn.bind()
+        except LDAP_UNAVAILABLE_ERRORS as exc:
+            raise LdapUnavailableError(
+                f"LDAP server {self._s.ldap_host} unavailable: {exc}"
+            ) from exc
         except ldap3.core.exceptions.LDAPException as exc:
             raise LdapException(f"Authentication failed for {login}") from exc
         if not bound:
