@@ -8,7 +8,11 @@ from pathlib import Path
 from app.clients.oar_client import OarClient
 from app.core.config import Settings
 from app.schemas.experiment import FlashBinaryFirmware
-from app.services.experiment_service import _dispatch_multipart, _dispatch_post
+from app.services.experiment_service import (
+    _dispatch_multipart,
+    _dispatch_post,
+    _log_nodes_result,
+)
 from app.services.firmware_service import FirmwareService
 from app.services.profiles_service import ProfilesService
 from app.utils.firmware import check_firmware_size, decode_base64_if_needed
@@ -63,7 +67,9 @@ class NodesService:
             raise ValueError(f"Experiment state is not allowed: {job.state}")
         nodes = _check_cmd_nodes(cmd_nodes, list(job.nodes or []), exp_id, user_login)
         bodies = {site: json.dumps(ns) for site, ns in nodes_by_site(nodes).items()}
-        return await _dispatch_post(self._site_map(), f"nodes?{command}", bodies)
+        ret = await _dispatch_post(self._site_map(), f"nodes?{command}", bodies)
+        _log_nodes_result(f"Experiment {exp_id} ({user_login}) {command}", ret)
+        return ret
 
     async def _dispatch_update_nodes(
         self,
@@ -116,7 +122,9 @@ class NodesService:
         if job.state != "Running":
             raise ValueError(f"Experiment state is not allowed: {job.state}")
         nodes = _check_cmd_nodes(cmd_nodes, list(job.nodes or []), exp_id, user_login)
-        return await self._dispatch_update_nodes(nodes, fw_name, fw_content)
+        ret = await self._dispatch_update_nodes(nodes, fw_name, fw_content)
+        _log_nodes_result(f"Experiment {exp_id} ({user_login}) flash {fw_name}", ret)
+        return ret
 
     async def send_cmd_update_binary_nodes(
         self,
@@ -134,9 +142,15 @@ class NodesService:
         nodes = _check_cmd_nodes(
             list(flash_firmware.nodes), list(job.nodes or []), exp_id, user_login
         )
-        return await self._dispatch_update_nodes(
+        ret = await self._dispatch_update_nodes(
             nodes, fw_name, fw_content, binary=True, offset=flash_firmware.offset
         )
+        _log_nodes_result(
+            f"Experiment {exp_id} ({user_login}) flash binary {fw_name} "
+            f"at {flash_firmware.offset}",
+            ret,
+        )
+        return ret
 
     async def send_firmware_update_nodes(
         self,
@@ -152,9 +166,13 @@ class NodesService:
             raise ValueError(f"Experiment state is not allowed: {job.state}")
         nodes = _check_cmd_nodes(cmd_nodes, list(job.nodes or []), exp_id, user_login)
         fw_file = self._firmwares.get_firmware_file(user_login, firmware_name)
-        return await self._dispatch_update_nodes(
+        ret = await self._dispatch_update_nodes(
             nodes, fw_file.name, fw_file.read_bytes()
         )
+        _log_nodes_result(
+            f"Experiment {exp_id} ({user_login}) flash {fw_file.name}", ret
+        )
+        return ret
 
     async def send_cmd_profile_nodes(
         self,
@@ -172,7 +190,11 @@ class NodesService:
         profile = self._profiles.get_profile(profile_name, user_login)
         profile_json = profile.model_dump_json(exclude_none=True)
         bodies = nodes_update_request_by_site(nodes, profile_json)
-        return await _dispatch_post(self._site_map(), "nodes?profile", bodies)
+        ret = await _dispatch_post(self._site_map(), "nodes?profile", bodies)
+        _log_nodes_result(
+            f"Experiment {exp_id} ({user_login}) profile {profile_name}", ret
+        )
+        return ret
 
     async def send_load_profile_nodes(
         self,
@@ -194,7 +216,9 @@ class NodesService:
         _adapter.validate_json(profile_json)  # type: ignore[call-arg]
         nodes = _check_profile_cmd_nodes(cmd_nodes, list(job.nodes or []), exp_id)
         bodies = nodes_update_request_by_site(nodes, profile_json.decode())
-        return await _dispatch_post(self._site_map(), "nodes?profile", bodies)
+        ret = await _dispatch_post(self._site_map(), "nodes?profile", bodies)
+        _log_nodes_result(f"Experiment {exp_id} ({user_login}) load profile", ret)
+        return ret
 
     async def send_update_nodes_properties(self) -> None:
         from app.services.experiment_service import _dispatch_put
@@ -203,4 +227,5 @@ class NodesService:
         # (mirrors the original NodesResource.updateNodes behavior).
         await self._oar.refresh_resources_properties()
         sites = set(self._settings.site_manager_map.keys())
-        await _dispatch_put(self._site_map(), "nodes", sites)
+        ret = await _dispatch_put(self._site_map(), "nodes", sites)
+        logger.info("Nodes properties reloaded on site managers: %s", ret)

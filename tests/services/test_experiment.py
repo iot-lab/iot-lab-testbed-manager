@@ -1099,3 +1099,94 @@ class TestSiteManagerErrors:
                 await _dispatch_get(
                     {"lille": "http://lille:8080/eh"}, "nodes", {"lille"}
                 )
+
+
+class TestDispatchLogging:
+    @pytest.mark.anyio
+    async def test_unknown_site_is_warned(self, caplog):
+        import logging
+
+        from app.services.experiment_service import _dispatch_delete
+
+        with caplog.at_level(logging.WARNING, logger="app.services.experiment_service"):
+            await _dispatch_delete({}, "experiments/1", {"lille"})
+        assert "No site manager configured for lille" in caplog.text
+
+    def test_nodes_result_counts_and_warns_failed(self, caplog):
+        import logging
+
+        from app.services.experiment_service import _log_nodes_result
+
+        with caplog.at_level(logging.INFO, logger="app.services.experiment_service"):
+            _log_nodes_result(
+                "Start experiment 1",
+                {"0": {"m3-1": ""}, "1": {"m3-2": "", "m3-3": ""}},
+            )
+        infos = [r for r in caplog.records if r.levelno == logging.INFO]
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert "1 node(s) ok, 2 failed" in infos[0].getMessage()
+        assert "['m3-2', 'm3-3']" in warnings[0].getMessage()
+
+    def test_nodes_result_all_ok_has_no_warning(self, caplog):
+        import logging
+
+        from app.services.experiment_service import _log_nodes_result
+
+        with caplog.at_level(logging.INFO, logger="app.services.experiment_service"):
+            _log_nodes_result("Stop experiment 1", {"0": {"m3-1": ""}})
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+    def test_nodes_result_ignores_unexpected_shapes(self, caplog):
+        from app.services.experiment_service import _log_nodes_result
+
+        _log_nodes_result("x", {"status": "ok"})
+
+
+class TestActionLogging:
+    async def test_submission_is_logged(self, svc, oar, svc_settings, caplog):
+        import logging
+
+        oar.get_nodes_properties_by_na.return_value = {
+            "m3-1.grenoble.iot-lab.info": {"site": "grenoble", "archi": "m3:at86rf231"}
+        }
+        oar.submit_job.return_value = {"id": 99}
+        exp = PhysicalNodesExperiment(
+            name="myexp", duration=60, nodes=["m3-1.grenoble.iot-lab.info"]
+        )
+        with caplog.at_level(logging.INFO, logger="app.services.experiment_service"):
+            await svc.submit_experiment(exp.model_dump_json().encode(), {}, {}, "alice")
+        assert "Experiment 99 submitted by alice: 1 node(s), 60 min" in caplog.text
+
+    async def test_start_logs_nodes_and_sites(self, svc, oar, svc_settings, caplog):
+        import logging
+
+        oar.get_job_details.return_value = _make_job(
+            nodes=["m3-1.grenoble.iot-lab.info"]
+        )
+        oar.get_nodes_properties_by_na.return_value = {
+            "m3-1.grenoble.iot-lab.info": {"site": "grenoble", "archi": "m3:at86rf231"}
+        }
+        exp = PhysicalNodesExperiment(
+            name="t", duration=60, nodes=["m3-1.grenoble.iot-lab.info"]
+        )
+        _write_exp_file(svc_settings, "alice", 42, exp)
+        with (
+            patch(
+                "app.services.experiment_service._dispatch_multipart",
+                new_callable=AsyncMock,
+                return_value={"1": {"m3-1.grenoble.iot-lab.info": ""}},
+            ),
+            caplog.at_level(logging.INFO, logger="app.services.experiment_service"),
+        ):
+            await svc.start_experiment(42)
+        assert "Start experiment 42 (alice): 1 node(s) on ['grenoble']" in caplog.text
+        assert "failed nodes ['m3-1.grenoble.iot-lab.info']" in caplog.text
+
+    async def test_user_stop_is_logged(self, svc, oar, caplog):
+        import logging
+
+        oar.get_job_details.return_value = _make_job()
+        oar.stop_job.return_value = {"id": 42, "status": "Delete in progress"}
+        with caplog.at_level(logging.INFO, logger="app.services.experiment_service"):
+            await svc.stop_experiment(42, "admin", admin=True)
+        assert "Stop requested for experiment 42 of alice by admin" in caplog.text

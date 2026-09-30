@@ -153,8 +153,8 @@ class TestFirmwareService:
         result = svc.get_firmwares("alice")
         assert result == []
 
-    def test_get_firmwares_skips_invalid_meta(self, tmp_settings):
-        """Lines 122-123: malformed JSON meta is silently skipped."""
+    def test_get_firmwares_skips_invalid_meta(self, tmp_settings, caplog):
+        """Malformed JSON meta is skipped, with a warning naming the file."""
         from pathlib import Path
 
         from app.services.firmware_service import FirmwareService
@@ -168,8 +168,11 @@ class TestFirmwareService:
         )
         fw_dir.mkdir(parents=True, exist_ok=True)
         (fw_dir / "bad.json").write_text("not-valid-json")
-        result = svc.get_firmwares("alice")
+        with caplog.at_level("WARNING", logger="app.services.firmware_service"):
+            result = svc.get_firmwares("alice")
         assert result == []
+        assert "Skipping invalid firmware meta" in caplog.text
+        assert "bad.json" in caplog.text
 
     def test_get_firmwares_resource_type_filter(self, tmp_settings):
         """Line 119-120: resource_type filter excludes predefined.

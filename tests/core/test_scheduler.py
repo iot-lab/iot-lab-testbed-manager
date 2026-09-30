@@ -62,3 +62,31 @@ class TestDailyTask:
         with pytest.raises(asyncio.CancelledError):
             await daily_task(4, job, "test")
         assert calls == 3
+
+
+class TestDailyTaskLogging:
+    @pytest.mark.anyio
+    async def test_success_and_failure_are_logged(self, monkeypatch, caplog):
+        import logging
+
+        calls = 0
+
+        async def fake_sleep(_seconds):
+            return None
+
+        async def job():
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise RuntimeError("boom")
+            if calls >= 3:
+                raise asyncio.CancelledError
+
+        monkeypatch.setattr("app.core.scheduler.asyncio.sleep", fake_sleep)
+        with caplog.at_level(logging.INFO, logger="app.core.scheduler"):
+            with pytest.raises(asyncio.CancelledError):
+                await daily_task(4, job, "stats")
+        assert "Scheduled task stats done in" in caplog.text
+        failed = [r for r in caplog.records if "failed after" in r.getMessage()]
+        assert failed[0].levelno == logging.ERROR
+        assert failed[0].exc_info is not None

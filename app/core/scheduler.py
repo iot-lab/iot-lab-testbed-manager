@@ -7,6 +7,7 @@ here with asyncio tasks started from the FastAPI lifespan.
 
 import asyncio
 import logging
+import time
 from datetime import datetime, timedelta
 
 logger = logging.getLogger(__name__)
@@ -25,13 +26,23 @@ async def daily_task(hour: int, job, name: str) -> None:
     """Run `job` once per day at `hour`:00, logging and surviving failures."""
     while True:
         await asyncio.sleep(_seconds_until(hour))
+        started = time.monotonic()
         try:
             logger.info("Running scheduled task: %s", name)
             await job()
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - keep the daily loop alive on failure
-            logger.warning("Scheduled task %s failed", name, exc_info=True)
+            logger.error(
+                "Scheduled task %s failed after %.1fs",
+                name,
+                time.monotonic() - started,
+                exc_info=True,
+            )
+        else:
+            logger.info(
+                "Scheduled task %s done in %.1fs", name, time.monotonic() - started
+            )
 
 
 async def update_statistics_job(settings) -> None:

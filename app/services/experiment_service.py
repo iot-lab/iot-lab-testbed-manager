@@ -211,6 +211,33 @@ class SiteManagerError(Exception):
         super().__init__(f"site manager {site} ({url}): {cause}")
 
 
+def _site_url(site_manager_map: dict[str, str], site: str, path: str) -> str:
+    """URL of the site manager of `site`, empty (and logged) when unknown.
+
+    The call is skipped for such a site, so its nodes are left out of the
+    result: without this warning nothing would tell why.
+    """
+    url = site_manager_map.get(site, "")
+    if not url:
+        logger.warning("No site manager configured for %s: skipping %s", site, path)
+    return url
+
+
+def _log_nodes_result(what: str, ret: dict[str, dict[str, str]]) -> None:
+    """Log a site managers result, failed nodes at WARNING.
+
+    Results are {ret code: {node: output}}; any code but 0 is a failure.
+    """
+    ok: set[str] = set()
+    failed: set[str] = set()
+    for code, nodes in ret.items():
+        if isinstance(nodes, dict):
+            (ok if str(code) == "0" else failed).update(nodes)
+    logger.info("%s: %d node(s) ok, %d failed", what, len(ok), len(failed))
+    if failed:
+        logger.warning("%s: failed nodes %s", what, sorted(failed))
+
+
 async def _site_call(site: str, url: str, call) -> dict[str, dict[str, str]]:
     """Run one site manager call and parse its result."""
     try:
@@ -231,7 +258,7 @@ async def _dispatch_multipart(
 ) -> dict[str, dict[str, str]]:
     merged: dict[str, dict[str, str]] = {}
     for site, files in site_files.items():
-        url = site_manager_map.get(site, "")
+        url = _site_url(site_manager_map, site, path)
         if not url:
             continue
         data = await _site_call(
@@ -249,7 +276,7 @@ async def _dispatch_post(
 ) -> dict[str, dict[str, str]]:
     merged: dict[str, dict[str, str]] = {}
     for site, body in site_bodies.items():
-        url = site_manager_map.get(site, "")
+        url = _site_url(site_manager_map, site, path)
         if not url:
             continue
         data = await _site_call(site, url, lambda c: c.post(path, body))
@@ -265,7 +292,7 @@ async def _dispatch_put(
 ) -> dict[str, dict[str, str]]:
     merged: dict[str, dict[str, str]] = {}
     for site in sites:
-        url = site_manager_map.get(site, "")
+        url = _site_url(site_manager_map, site, path)
         if not url:
             continue
         data = await _site_call(site, url, lambda c: c.put(path))
@@ -281,7 +308,7 @@ async def _dispatch_delete(
 ) -> dict[str, dict[str, str]]:
     merged: dict[str, dict[str, str]] = {}
     for site in sites:
-        url = site_manager_map.get(site, "")
+        url = _site_url(site_manager_map, site, path)
         if not url:
             continue
         data = await _site_call(site, url, lambda c: c.delete(path))
@@ -297,13 +324,20 @@ async def _dispatch_get(
 ) -> dict[str, dict[str, str]]:
     merged: dict[str, dict[str, str]] = {}
     for site in sites:
-        url = site_manager_map.get(site, "")
+        url = _site_url(site_manager_map, site, path)
         if not url:
             continue
         data = await _site_call(site, url, lambda c: c.get(path))
         for k, v in data.items():
             merged.setdefault(k, {}).update(v)
     return merged
+
+
+def _nodes_summary(exp) -> str:
+    """Nodes of an experiment in a few words (the list may be thousands long)."""
+    if isinstance(exp, AliasNodesExperiment):
+        return f"{sum(a.nbnodes or 0 for a in exp.nodes or [])} node(s) by alias"
+    return f"{len(exp.nodes or [])} node(s)"
 
 
 def _script_sites(sites: list[str], exp_nodes: set[str]) -> set[str]:
@@ -391,7 +425,15 @@ class ExperimentService:
             raise PermissionError(f"User `{user_login}` is not authorized.")
         if job.state not in ("Running", "Waiting", "Launching"):
             raise ValueError(f"Experiment state is not allowed: {job.state}")
-        return await self._oar.stop_job(exp_id, user_login)
+        ret = await self._oar.stop_job(exp_id, user_login)
+        logger.info(
+            "Stop requested for experiment %d of %s by %s (state %s)",
+            exp_id,
+            job.user,
+            user_login,
+            job.state,
+        )
+        return ret
 
     async def get_experiment_deployment(
         self, exp_id: int, user_login: str, admin: bool
@@ -458,11 +500,18 @@ class ExperimentService:
                     )
             site_files[site] = files
 
+        logger.info(
+            "Start experiment %d (%s): %d node(s) on %s",
+            exp_id,
+            job.user,
+            sum(len(es.nodes) for es in exp_sites.values()),
+            sorted(exp_sites),
+        )
         ret = await _dispatch_multipart(
             self._site_map(), f"experiments/{exp_id}", site_files
         )
         _write_deployment(exp_dir, exp_id, ret)
-        logger.info("Start experiment %d: %s", exp_id, ret)
+        _log_nodes_result(f"Start experiment {exp_id} ({job.user})", ret)
 
     async def stop_experiment_sites(self, exp_id: int) -> None:
         """Called by OAR epilogue — notifies site managers to clean up."""
@@ -470,8 +519,9 @@ class ExperimentService:
         exp_dir = self._exp_dir(job.user, exp_id)
         _delete_wstoken(exp_dir)
         sites = set(nodes_by_site(list(job.nodes or [])).keys())
+        logger.info("Stop experiment %d (%s) on %s", exp_id, job.user, sorted(sites))
         ret = await _dispatch_delete(self._site_map(), f"experiments/{exp_id}", sites)
-        logger.info("Stop experiment %d: %s", exp_id, ret)
+        _log_nodes_result(f"Stop experiment {exp_id} ({job.user})", ret)
 
     async def get_experiment_nodes(
         self, exp_id: int, user_login: str, admin: bool
@@ -577,6 +627,14 @@ class ExperimentService:
                     (exp_dir / name).write_bytes(content)
             finally:
                 _delete_lock(exp_dir)
+            logger.info(
+                "Experiment %s submitted by %s: %s, %s min, %d firmware(s)",
+                exp_id,
+                user_login,
+                _nodes_summary(exp),
+                exp.duration,
+                len(decoded_firmware),
+            )
 
         return ret
 
@@ -618,6 +676,9 @@ class ExperimentService:
                         (new_dir / sc_cfg).write_bytes(src.read_bytes())
             finally:
                 _delete_lock(new_dir)
+            logger.info(
+                "Experiment %d reloaded by %s as %s", exp_id, user_login, new_id
+            )
         return ret
 
     async def run_experiment_scripts(
@@ -670,7 +731,12 @@ class ExperimentService:
                 site_files[site] = files
 
         uri = f"experiments/{exp_id}/script/{user_login}?run"
-        return await _dispatch_multipart(self._site_map(), uri, site_files)
+        ret = await _dispatch_multipart(self._site_map(), uri, site_files)
+        _log_nodes_result(
+            f"Experiment {exp_id} ({user_login}) script run on {sorted(site_files)}",
+            ret,
+        )
+        return ret
 
     async def kill_experiment_scripts(
         self, exp_id: int, sites: list[str], user_login: str
@@ -680,11 +746,15 @@ class ExperimentService:
             raise PermissionError(f"User `{user_login}` is not authorized.")
         if job.state != "Running":
             raise ValueError(f"Experiment state is not allowed: {job.state}")
-        return await _dispatch_put(
-            self._site_map(),
-            f"experiments/{exp_id}/script?kill",
-            _script_sites(sites, job.nodes or set()),
+        targets = _script_sites(sites, job.nodes or set())
+        ret = await _dispatch_put(
+            self._site_map(), f"experiments/{exp_id}/script?kill", targets
         )
+        _log_nodes_result(
+            f"Experiment {exp_id} ({user_login}) script kill on {sorted(targets)}",
+            ret,
+        )
+        return ret
 
     async def get_experiment_scripts_status(
         self, exp_id: int, sites: list[str], user_login: str

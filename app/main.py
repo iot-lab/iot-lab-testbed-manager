@@ -46,8 +46,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     loader = oar_client._fetch_resources_properties
 
     # Warm the cache at startup; don't block startup if OAR is unreachable.
-    with contextlib.suppress(Exception):
+    try:
         await cache.refresh(loader)
+    except Exception:  # noqa: BLE001 - the refresh loop retries
+        logger.warning("Node properties cache warm-up failed", exc_info=True)
 
     tasks = [
         asyncio.create_task(

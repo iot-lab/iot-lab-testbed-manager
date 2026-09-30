@@ -123,8 +123,10 @@ class FirmwareService:
                     if resource_type not in (ResourceType.all, rtype):
                         continue
                     all_fw.append(fw)
-                except Exception:
-                    logger.debug("Skipping invalid firmware meta: %s", meta_file)
+                except Exception as exc:  # noqa: BLE001 - list the valid ones
+                    logger.warning(
+                        "Skipping invalid firmware meta %s: %s", meta_file, exc
+                    )
         return all_fw
 
     def save_user_firmware(

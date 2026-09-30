@@ -57,8 +57,8 @@ class ProfilesService:
                     continue
                 profile = _ProfileAdapter.validate_python(data)
                 profiles.append(profile)
-            except Exception:
-                logger.debug("Skipping invalid profile file: %s", f)
+            except Exception as exc:  # noqa: BLE001 - list the valid ones
+                logger.warning("Skipping invalid profile file %s: %s", f, exc)
         return sorted(profiles, key=lambda p: (p.profilename or "").lower())
 
     def save_profile(self, profile: Profile, user_login: str) -> Profile:

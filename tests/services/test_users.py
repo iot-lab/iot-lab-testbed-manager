@@ -593,3 +593,52 @@ class TestUsersServiceSyncErrors:
         svc = UsersService(ldap_client, tmp_settings)
         with pytest.raises(RuntimeError, match="Is admin error"):
             svc.is_admin(User(login="alice"))
+
+
+class TestUsersServiceLogging:
+    @pytest.mark.anyio
+    async def test_modify_logs_changed_fields_only(
+        self, tmp_settings, ldap_client, caplog
+    ):
+        import logging
+
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(
+            login="alice", email="old@example.com", status="active"
+        )
+        svc = UsersService(ldap_client, tmp_settings)
+        with (
+            patch("app.services.users_service._send", new_callable=AsyncMock),
+            caplog.at_level(logging.INFO, logger="app.services.users_service"),
+        ):
+            await svc.modify_user(
+                User(login="alice", email="new@example.com", status="active")
+            )
+        assert "User alice modified: ['email']" in caplog.text
+        assert "new@example.com" not in caplog.text
+
+    @pytest.mark.anyio
+    async def test_delete_is_logged(self, tmp_settings, ldap_client, caplog):
+        import logging
+
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(login="bob", email="b@x.org")
+        svc = UsersService(ldap_client, tmp_settings)
+        with caplog.at_level(logging.INFO, logger="app.services.users_service"):
+            await svc.delete_user(User(login="bob"))
+        assert "User bob deleted" in caplog.text
+
+    def test_password_change_is_logged_without_password(
+        self, tmp_settings, ldap_client, caplog
+    ):
+        import logging
+
+        from app.services.users_service import UsersService
+
+        svc = UsersService(ldap_client, tmp_settings)
+        with caplog.at_level(logging.INFO, logger="app.services.users_service"):
+            svc.set_password("alice", "Old-pass1", "New-pass12", "New-pass12")
+        assert "Password of alice changed" in caplog.text
+        assert "New-pass12" not in caplog.text

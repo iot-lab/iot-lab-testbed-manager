@@ -47,9 +47,12 @@ def _purge_expired_activation_files(
     settings: Settings, max_age_seconds: int = 86400
 ) -> None:
     threshold = time.time() - max_age_seconds
+    purged = 0
     for f in _users_dir(settings).iterdir():
         if f.stat().st_mtime < threshold:
             f.unlink(missing_ok=True)
+            purged += 1
+    logger.info("Purged %d expired activation file(s)", purged)
 
 
 # ─── email helpers ────────────────────────────────────────────────────────────
@@ -125,6 +128,7 @@ class UsersService:
 
         if user.is_active:
             created = self._ldap.add_user(user)
+            logger.info("User %s created (active)", created.login)
             if send_admin_email:
                 await _send_tmpl(
                     self._settings,
@@ -144,6 +148,7 @@ class UsersService:
             sha256 = _save_activation_file(self._settings, user)
             user.sha256hash = sha256
             created = user
+            logger.info("Registration pending email validation for %s", user.email)
             await _send_tmpl(
                 self._settings,
                 "FIT IoT-LAB account email validation",
@@ -166,6 +171,7 @@ class UsersService:
         user.status = "active"
         try:
             created = self._ldap.add_user(user)
+            logger.info("User %s activated", created.login)
             tmpl = (
                 "registration-user-activation-provided-password.vm"
                 if user_provided_password
@@ -206,6 +212,7 @@ class UsersService:
                 ):
                     raise ValueError("User already exist")
                 created = self._ldap.add_user(user)
+                logger.info("User %s created (bulk)", created.login)
                 mail_body += (
                     f"login: {user.login} has been created "
                     f"with password: {user.password}\n"
@@ -226,6 +233,14 @@ class UsersService:
             mod_user.validate_fields()
             old_user = self._ldap.get_user(mod_user.login or "")
             self._ldap.modify_user(mod_user)
+            changes = {
+                field: value
+                for field, value in mod_user.model_dump(
+                    exclude_none=True, exclude={"password", "sshkeys"}
+                ).items()
+                if field != "login" and getattr(old_user, field, None) != value
+            }
+            logger.info("User %s modified: %s", mod_user.login, sorted(changes))
 
             last = mod_user.lastName or old_user.lastName or ""
             first = mod_user.firstName or old_user.firstName or ""
@@ -271,6 +286,7 @@ class UsersService:
         try:
             old_user = self._ldap.get_user(user.login or "")
             self._ldap.delete_user(user, admin)
+            logger.info("User %s deleted", user.login)
             email = old_user.email or ""
             if not email.endswith("@iot-lab.info") and mailing_list:
                 await _send(
@@ -299,6 +315,8 @@ class UsersService:
     def set_ssh_keys(self, user: User) -> None:
         try:
             self._ldap.modify_user_ssh_key(user)
+            keys = len(user.sshkeys or [])
+            logger.info("SSH keys of %s updated (%d key(s))", user.login, keys)
         except LdapException as exc:
             raise RuntimeError("Set ssh keys error") from exc
 
@@ -324,12 +342,14 @@ class UsersService:
         user.validate_fields()
         try:
             self._ldap.modify_password(user, old_password)
+            logger.info("Password of %s changed", user_login)
         except LdapException as exc:
             raise RuntimeError("Set password error") from exc
 
     async def reset_password(self, user: User) -> None:
         try:
             updated = self._ldap.reset_password(user)
+            logger.info("Password of %s reset", updated.login)
             await _send_tmpl(
                 self._settings,
                 "FIT IoT-LAB account password reset",
@@ -351,7 +371,9 @@ class UsersService:
     def create_group(self, group: Group) -> Group:
         group.validate_fields()
         try:
-            return self._ldap.add_group(group)
+            created = self._ldap.add_group(group)
+            logger.info("Group %s created", group.name)
+            return created
         except LdapException as exc:
             raise RuntimeError("Add group error") from exc
 
@@ -359,6 +381,7 @@ class UsersService:
         group.validate_fields()
         try:
             self._ldap.delete_group(group)
+            logger.info("Group %s deleted", group.name)
         except LdapException as exc:
             raise RuntimeError("Delete group error") from exc
 
