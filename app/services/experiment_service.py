@@ -14,6 +14,7 @@ from app.schemas.experiment import (
     AliasNodesExperiment,
     ExperimentSite,
     FirmwareAssociation,
+    ImageAssociation,
     PhysicalNodesExperiment,
     ProfileAssociation,
     ScriptAssociation,
@@ -160,6 +161,13 @@ def _create_experiment_sites(
                     )
                     if exp.profiles and pname in exp.profiles:
                         exp_site.profiles[pname] = exp.profiles[pname]
+
+        for ia in exp.get_image_associations():
+            intersect = {n for n in (ia.nodes or []) if n in nodes_set}
+            if intersect:
+                exp_site.imageassociations.append(
+                    ImageAssociation(imagename=ia.imagename, nodes=sorted(intersect))
+                )
 
         if exp.siteassociations and exp.siteassociations.script:
             script_assocs = []

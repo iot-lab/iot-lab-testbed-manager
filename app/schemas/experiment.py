@@ -34,6 +34,41 @@ class ProfileAssociation(BaseModel):
         return bool(self.profilename and re.match(NAME_PATTERN, self.profilename))
 
 
+# Open Linux image of a user, e.g. docker.io/<namespace>/<image>:<tag>: an
+# OCI reference, [registry/]path[:tag][@sha256:digest]. The site checks the
+# registry, the platform and the size (iotlab-user-image of iot-lab-install).
+IMAGE_NAME_PATTERN = (
+    r"^(?:[a-z0-9.-]+(?::[0-9]+)?/)?"
+    r"[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*"
+    r"(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?"
+    r"(?:@sha256:[0-9a-f]{64})?$"
+)
+IMAGE_NAME_MAX_LENGTH = 255
+
+
+class ImageAssociation(BaseModel):
+    """Nodes booting an open Linux image of the user"""
+
+    imagename: str | None = None
+    nodes: list[NodeRef] | None = None
+
+    def check_image_name(self) -> bool:
+        return bool(
+            self.imagename
+            and len(self.imagename) <= IMAGE_NAME_MAX_LENGTH
+            and re.match(IMAGE_NAME_PATTERN, self.imagename)
+        )
+
+
+class Associations(BaseModel):
+    """Named associations of the nodes (iotlab-experiment submit -l
+    ...,<name>=<value>): only image is used, the others are kept as sent"""
+
+    model_config = ConfigDict(extra="allow")
+
+    image: list[ImageAssociation] | None = None
+
+
 class ScriptAssociation(BaseModel):
     scriptname: str | None = None
     sites: list[str] = Field(default_factory=list)
@@ -126,7 +161,13 @@ class _ExperimentBase(BaseModel):
     firmwareassociations: list[FirmwareAssociation] | None = None
     profileassociations: list[ProfileAssociation] | None = None
     siteassociations: SiteAssociations | None = None
+    associations: Associations | None = None
     profiles: dict[str, Profile] | None = None
+
+    def get_image_associations(self) -> list[ImageAssociation]:
+        if not self.associations or not self.associations.image:
+            return []
+        return self.associations.image
 
     def get_firmware_names(self) -> set[str]:
         if not self.firmwareassociations:
@@ -192,6 +233,20 @@ class _ExperimentBase(BaseModel):
                         f"Firmware association is not available for {archi} nodes"
                     )
 
+    def check_image_associations(self, exp_nodes: set[str]) -> None:
+        """Valid image references, on nodes of the experiment, one image per
+        node. Which nodes can boot an image is decided by their site."""
+        img_nodes: set[str] = set()
+        for ia in self.get_image_associations():
+            if not ia.check_image_name():
+                raise ValueError(f"Invalid image name: {ia.imagename!r}")
+            for node in ia.nodes or []:
+                if node not in exp_nodes:
+                    raise ValueError(f"{node} is not present in experiment nodes part")
+                if node in img_nodes:
+                    raise ValueError(f"{node} is associated with several images")
+                img_nodes.add(node)
+
     def check_profile_associations(
         self,
         exp_profiles: dict[str, "Profile"],
@@ -241,6 +296,7 @@ class _ExperimentBase(BaseModel):
         archi_by_node = self._archi_by_node(nodes_properties)
         self.check_firmware_associations(exp_firmwares, exp_nodes, archi_by_node)
         self.check_profile_associations(exp_profiles, exp_nodes, archi_by_node)
+        self.check_image_associations(exp_nodes)
         if self.siteassociations:
             self.siteassociations.check_site_associations(
                 self.get_sites(nodes_properties)
@@ -365,6 +421,23 @@ class AliasNodesExperiment(_ExperimentBase):
                 )
                 for pa in self.profileassociations
             ]
+        image_assocs = self.get_image_associations()
+        if image_assocs:
+            phys.associations = Associations(
+                image=[
+                    ImageAssociation(
+                        imagename=ia.imagename,
+                        nodes=sorted(
+                            {
+                                n
+                                for a in (ia.nodes or [])
+                                for n in alias_physical.get(a, set())
+                            }
+                        ),
+                    )
+                    for ia in image_assocs
+                ]
+            )
         return phys
 
     def check_nodes(self, nodes_properties: dict[str, dict[str, str]]) -> set[str]:
@@ -418,6 +491,7 @@ class ExperimentSite(BaseModel):
     duration: int | None = None
     firmwareassociations: list[FirmwareAssociation] = Field(default_factory=list)
     profileassociations: list[ProfileAssociation] = Field(default_factory=list)
+    imageassociations: list[ImageAssociation] = Field(default_factory=list)
     siteassociations: SiteAssociations | None = None
     profiles: dict[str, Profile] = Field(default_factory=dict)
 
