@@ -20,6 +20,24 @@ def get_node_id(network_address: str) -> int:
         return 0
 
 
+def node_sort_key(network_address: str) -> tuple[str, str, int, str]:
+    """Order nodes by site, archi then numeric id (m3-2 before m3-10)."""
+    return (
+        get_site(network_address),
+        get_archi(network_address),
+        get_node_id(network_address),
+        network_address,
+    )
+
+
+def nodes_by_result(ret: dict[str, dict[str, str]]) -> dict[str, list[str]]:
+    """Returns {ret code: [sorted nodes]} from site managers {ret code: {node: output}}.
+
+    The web portal and the CLI expect node lists, as the Java service returned.
+    """
+    return {str(code): sorted(nodes, key=node_sort_key) for code, nodes in ret.items()}
+
+
 def nodes_by_site(nodes: list[str]) -> dict[str, list[str]]:
     result: dict[str, list[str]] = defaultdict(list)
     for node in nodes:

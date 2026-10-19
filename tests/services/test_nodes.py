@@ -70,10 +70,10 @@ class TestNodesServiceSendCmdNodes:
         with patch(
             "app.services.nodes_service._dispatch_post", new_callable=AsyncMock
         ) as mock_post:
-            mock_post.return_value = {"grenoble": {"status": "OK"}}
+            mock_post.return_value = {"0": {"m3-1.grenoble.iot-lab.info": ""}}
             result = await svc.send_cmd_nodes(1, "alice", "start", [])
         mock_post.assert_awaited_once()
-        assert result == {"grenoble": {"status": "OK"}}
+        assert result == {"0": ["m3-1.grenoble.iot-lab.info"]}
 
     async def test_wrong_user_raises_permission_error(self, oar_client, nodes_settings):
         oar_client.get_job_details.return_value = _make_job(user="bob")
@@ -105,14 +105,14 @@ class TestNodesServiceSendCmdUpdateNodes:
         with patch(
             "app.services.nodes_service._dispatch_multipart", new_callable=AsyncMock
         ) as mock_mp:
-            mock_mp.return_value = {"grenoble": {"status": "OK"}}
+            mock_mp.return_value = {"0": {"m3-1.grenoble.iot-lab.info": ""}}
             result = await svc.send_cmd_update_nodes(
                 1, "alice", "fw.elf", b"\x7fELF" + b"\x00" * 64, []
             )
         mock_mp.assert_awaited_once()
         site_files = mock_mp.call_args[0][2]
         assert site_files["grenoble"][0][0] == "fw.elf"
-        assert result == {"grenoble": {"status": "OK"}}
+        assert result == {"0": ["m3-1.grenoble.iot-lab.info"]}
 
     async def test_wrong_user_raises_permission_error(self, oar_client, nodes_settings):
         oar_client.get_job_details.return_value = _make_job(user="bob")
@@ -149,7 +149,7 @@ class TestNodesServiceSendCmdUpdateBinaryNodes:
         with patch(
             "app.services.nodes_service._dispatch_multipart", new_callable=AsyncMock
         ) as mock_mp:
-            mock_mp.return_value = {"grenoble": {"status": "OK"}}
+            mock_mp.return_value = {"0": {"m3-1.grenoble.iot-lab.info": ""}}
             result = await svc.send_cmd_update_binary_nodes(
                 1, "alice", "app.bin", b"\x7fELF" + b"\x00" * 64, flash
             )
@@ -162,7 +162,7 @@ class TestNodesServiceSendCmdUpdateBinaryNodes:
             "app.bin",
             "nodes.json",
         ]
-        assert result == {"grenoble": {"status": "OK"}}
+        assert result == {"0": ["m3-1.grenoble.iot-lab.info"]}
 
     async def test_wrong_user_raises_permission_error(self, oar_client, nodes_settings):
         from app.schemas.experiment import FlashBinaryFirmware
@@ -219,12 +219,12 @@ class TestNodesServiceSendFirmwareUpdateNodes:
         with patch(
             "app.services.nodes_service._dispatch_multipart", new_callable=AsyncMock
         ) as mock_mp:
-            mock_mp.return_value = {"grenoble": {"status": "OK"}}
+            mock_mp.return_value = {"0": {"m3-1.grenoble.iot-lab.info": ""}}
             result = await svc.send_firmware_update_nodes(1, "alice", "fw1", [])
         mock_mp.assert_awaited_once()
         site_files = mock_mp.call_args[0][2]
         assert site_files["grenoble"][0][0] == "fw1.elf"
-        assert result == {"grenoble": {"status": "OK"}}
+        assert result == {"0": ["m3-1.grenoble.iot-lab.info"]}
 
     async def test_wrong_user_raises_permission_error(self, oar_client, nodes_settings):
         oar_client.get_job_details.return_value = _make_job(user="bob")
@@ -269,10 +269,10 @@ class TestNodesServiceSendCmdProfileNodes:
         with patch(
             "app.services.nodes_service._dispatch_post", new_callable=AsyncMock
         ) as mock_post:
-            mock_post.return_value = {"grenoble": {"status": "OK"}}
+            mock_post.return_value = {"0": {"m3-1.grenoble.iot-lab.info": ""}}
             result = await svc.send_cmd_profile_nodes(1, "alice", "p1", [])
         mock_post.assert_awaited_once()
-        assert result == {"grenoble": {"status": "OK"}}
+        assert result == {"0": ["m3-1.grenoble.iot-lab.info"]}
 
     async def test_wrong_user_raises_permission_error(self, oar_client, nodes_settings):
         oar_client.get_job_details.return_value = _make_job(user="bob")
@@ -317,10 +317,10 @@ class TestNodesServiceSendLoadProfileNodes:
         with patch(
             "app.services.nodes_service._dispatch_post", new_callable=AsyncMock
         ) as mock_post:
-            mock_post.return_value = {"grenoble": {"status": "OK"}}
+            mock_post.return_value = {"0": {"m3-1.grenoble.iot-lab.info": ""}}
             result = await svc.send_load_profile_nodes(1, "alice", profile_json, [])
         mock_post.assert_awaited_once()
-        assert result == {"grenoble": {"status": "OK"}}
+        assert result == {"0": ["m3-1.grenoble.iot-lab.info"]}
 
     async def test_wrong_user_raises_permission_error(self, oar_client, nodes_settings):
         from app.schemas.profile import M3Consumption, M3Profile

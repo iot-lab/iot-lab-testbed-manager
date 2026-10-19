@@ -6,6 +6,7 @@ from app.utils.nodes import (
     get_archi,
     get_node_id,
     get_site,
+    nodes_by_result,
     nodes_by_site,
     nodes_id_by_archi,
     nodes_request_by_site,
@@ -96,3 +97,37 @@ class TestNodesIdByArchi:
         result = nodes_id_by_archi(nodes)
         assert result["m3"] == [1]
         assert result["a8"] == [3]
+
+
+class TestNodesByResult:
+    def test_outputs_become_sorted_node_lists(self):
+        ret = {
+            "0": {
+                "m3-10.grenoble.iot-lab.info": "",
+                "m3-2.grenoble.iot-lab.info": "",
+                "a8-1.grenoble.iot-lab.info": "",
+            },
+            "1": {"m3-3.grenoble.iot-lab.info": "error"},
+        }
+        assert nodes_by_result(ret) == {
+            "0": [
+                "a8-1.grenoble.iot-lab.info",
+                "m3-2.grenoble.iot-lab.info",
+                "m3-10.grenoble.iot-lab.info",
+            ],
+            "1": ["m3-3.grenoble.iot-lab.info"],
+        }
+
+    def test_nodes_sorted_by_site_first(self):
+        ret = {"0": {"m3-1.saclay.iot-lab.info": "", "m3-5.lille.iot-lab.info": ""}}
+        assert nodes_by_result(ret) == {
+            "0": ["m3-5.lille.iot-lab.info", "m3-1.saclay.iot-lab.info"]
+        }
+
+    def test_int_codes_become_strings(self):
+        assert nodes_by_result({0: {"m3-1.grenoble.iot-lab.info": ""}}) == {
+            "0": ["m3-1.grenoble.iot-lab.info"]
+        }
+
+    def test_empty(self):
+        assert nodes_by_result({}) == {}

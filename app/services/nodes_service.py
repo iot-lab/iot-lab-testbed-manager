@@ -16,7 +16,11 @@ from app.services.experiment_service import (
 from app.services.firmware_service import FirmwareService
 from app.services.profiles_service import ProfilesService
 from app.utils.firmware import check_firmware_size, decode_base64_if_needed
-from app.utils.nodes import nodes_by_site, nodes_update_request_by_site
+from app.utils.nodes import (
+    nodes_by_result,
+    nodes_by_site,
+    nodes_update_request_by_site,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +63,7 @@ class NodesService:
         user_login: str,
         command: str,
         cmd_nodes: list[str],
-    ) -> dict[str, dict[str, str]]:
+    ) -> dict[str, list[str]]:
         job = await self._oar.get_job_details(exp_id, user_login)
         if user_login != job.user:
             raise PermissionError(f"User `{user_login}` is not authorized.")
@@ -69,7 +73,7 @@ class NodesService:
         bodies = {site: json.dumps(ns) for site, ns in nodes_by_site(nodes).items()}
         ret = await _dispatch_post(self._site_map(), f"nodes?{command}", bodies)
         _log_nodes_result(f"Experiment {exp_id} ({user_login}) {command}", ret)
-        return ret
+        return nodes_by_result(ret)
 
     async def _dispatch_update_nodes(
         self,
@@ -115,7 +119,7 @@ class NodesService:
         fw_name: str,
         fw_content: bytes,
         cmd_nodes: list[str],
-    ) -> dict[str, dict[str, str]]:
+    ) -> dict[str, list[str]]:
         job = await self._oar.get_job_details(exp_id, user_login)
         if user_login != job.user:
             raise PermissionError(f"User `{user_login}` is not authorized.")
@@ -124,7 +128,7 @@ class NodesService:
         nodes = _check_cmd_nodes(cmd_nodes, list(job.nodes or []), exp_id, user_login)
         ret = await self._dispatch_update_nodes(nodes, fw_name, fw_content)
         _log_nodes_result(f"Experiment {exp_id} ({user_login}) flash {fw_name}", ret)
-        return ret
+        return nodes_by_result(ret)
 
     async def send_cmd_update_binary_nodes(
         self,
@@ -133,7 +137,7 @@ class NodesService:
         fw_name: str,
         fw_content: bytes,
         flash_firmware: FlashBinaryFirmware,
-    ) -> dict[str, dict[str, str]]:
+    ) -> dict[str, list[str]]:
         job = await self._oar.get_job_details(exp_id, user_login)
         if user_login != job.user:
             raise PermissionError(f"User `{user_login}` is not authorized.")
@@ -150,7 +154,7 @@ class NodesService:
             f"at {flash_firmware.offset}",
             ret,
         )
-        return ret
+        return nodes_by_result(ret)
 
     async def send_firmware_update_nodes(
         self,
@@ -158,7 +162,7 @@ class NodesService:
         user_login: str,
         firmware_name: str,
         cmd_nodes: list[str],
-    ) -> dict[str, dict[str, str]]:
+    ) -> dict[str, list[str]]:
         job = await self._oar.get_job_details(exp_id, user_login)
         if user_login != job.user:
             raise PermissionError(f"User `{user_login}` is not authorized.")
@@ -172,7 +176,7 @@ class NodesService:
         _log_nodes_result(
             f"Experiment {exp_id} ({user_login}) flash {fw_file.name}", ret
         )
-        return ret
+        return nodes_by_result(ret)
 
     async def send_cmd_profile_nodes(
         self,
@@ -180,7 +184,7 @@ class NodesService:
         user_login: str,
         profile_name: str,
         cmd_nodes: list[str],
-    ) -> dict[str, dict[str, str]]:
+    ) -> dict[str, list[str]]:
         job = await self._oar.get_job_details(exp_id, user_login)
         if user_login != job.user:
             raise PermissionError(f"User `{user_login}` is not authorized.")
@@ -194,7 +198,7 @@ class NodesService:
         _log_nodes_result(
             f"Experiment {exp_id} ({user_login}) profile {profile_name}", ret
         )
-        return ret
+        return nodes_by_result(ret)
 
     async def send_load_profile_nodes(
         self,
@@ -202,7 +206,7 @@ class NodesService:
         user_login: str,
         profile_json: bytes,
         cmd_nodes: list[str],
-    ) -> dict[str, dict[str, str]]:
+    ) -> dict[str, list[str]]:
         from pydantic import TypeAdapter
 
         from app.schemas.profile import Profile
@@ -218,7 +222,7 @@ class NodesService:
         bodies = nodes_update_request_by_site(nodes, profile_json.decode())
         ret = await _dispatch_post(self._site_map(), "nodes?profile", bodies)
         _log_nodes_result(f"Experiment {exp_id} ({user_login}) load profile", ret)
-        return ret
+        return nodes_by_result(ret)
 
     async def send_update_nodes_properties(self) -> None:
         from app.services.experiment_service import _dispatch_put
