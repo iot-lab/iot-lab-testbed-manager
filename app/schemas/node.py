@@ -1,8 +1,8 @@
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.common import ArchiRadio, NodeRef
+from app.schemas.common import ARCHI_RADIO_PATTERN, NodeRef
 
 
 class PropertyName(StrEnum):
@@ -24,7 +24,7 @@ class PropertyName(StrEnum):
 
 
 class AliasProperties(BaseModel):
-    archi: ArchiRadio | None = None
+    archi: str | None = Field(default=None, pattern=ARCHI_RADIO_PATTERN)
     site: str | None = None
     mobile: bool | None = None
 

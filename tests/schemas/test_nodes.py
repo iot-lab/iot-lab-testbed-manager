@@ -202,13 +202,36 @@ class TestAliasPropertiesArchi:
         p = AliasProperties(archi="samr21:at86rf233", site="grenoble")
         assert p.archi == ArchiRadio.samr21_at86rf233
 
-    def test_invalid_archi_wsn430(self):
-        with pytest.raises(ValueError):
-            AliasProperties(archi="wsn430:cc1101", site="grenoble")
+    def test_valid_archi_linux_nodes(self):
+        for archi in (
+            "jetson-orin:ampere",
+            "jetson-nano:maxwell",
+            "node-rpi3:at86rf233",
+            "zigduino:atmega128rfa1_rn2483",
+        ):
+            p = AliasProperties(archi=archi, site="saclay")
+            assert p.archi == archi
 
-    def test_invalid_archi_unknown(self):
+    def test_unknown_archi_is_left_to_oar(self):
+        p = AliasProperties(archi="wsn430:cc1101", site="grenoble")
+        assert p.archi == "wsn430:cc1101"
+
+    def test_invalid_archi_format(self):
+        for archi in (
+            "m3",
+            "m3:",
+            ":at86rf231",
+            "M3:at86rf231",
+            "m3:a:b",
+            "a8 :x",
+            "m3.x:y",
+        ):
+            with pytest.raises(ValueError):
+                AliasProperties(archi=archi, site="grenoble")
+
+    def test_invalid_archi_oar_injection(self):
         with pytest.raises(ValueError):
-            AliasProperties(archi="bogus:radio", site="grenoble")
+            AliasProperties(archi="m3:x' OR '1'='1", site="grenoble")
 
     def test_archi_none_is_ok(self):
         p = AliasProperties(site="grenoble")

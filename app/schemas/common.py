@@ -17,6 +17,11 @@ NodeRef = Annotated[str, BeforeValidator(_int_to_str)]
 
 NAME_PATTERN = r"^[0-9A-Za-z_-]*$"
 FILE_NAME_PATTERN = r"^[0-9A-Za-z_-]+(\.[0-9A-Za-z_-]+)?$"
+# archi:radio of an alias experiment, e.g. "m3:at86rf231" or
+# "jetson-orin:ampere". Any value the testbed reports is accepted (an unknown
+# one selects no OAR resource); the pattern only keeps it safe in the OAR
+# resource request.
+ARCHI_RADIO_PATTERN = r"^[0-9a-z_-]+:[0-9a-z_-]+$"
 
 
 class ResourceType(StrEnum):
