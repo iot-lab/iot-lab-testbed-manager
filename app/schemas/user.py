@@ -83,3 +83,10 @@ class SendEmailRequest(BaseModel):
     recipients: list[str] = Field(default_factory=list)
     subject: str = ""
     body: str = ""
+
+
+class StreamingUser(BaseModel):
+    """User and tenant of its streamed measures"""
+
+    login: str
+    account_id: int

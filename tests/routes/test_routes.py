@@ -955,3 +955,17 @@ def test_get_experiment_streaming_access_admin_only(as_user):
     app.dependency_overrides[get_experiment_service] = lambda: AsyncMock()
     r = as_user.get("/experiments/42/streaming")
     assert r.status_code == 403
+
+
+def test_get_user_streaming(as_user):
+    ldap = MagicMock()
+    ldap.get_uid_number.return_value = 20042
+    app.dependency_overrides[get_ldap_client] = lambda: ldap
+    r = as_user.get("/user/streaming")
+    assert r.status_code == 200
+    assert r.json() == {"login": "testuser", "account_id": 20042}
+    ldap.get_uid_number.assert_called_once_with("testuser")
+
+
+def test_get_user_streaming_no_auth(client):
+    assert client.get("/user/streaming").status_code == 401

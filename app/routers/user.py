@@ -5,10 +5,11 @@ import logging
 from fastapi import APIRouter, Body, Depends, HTTPException, status
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.core.deps import get_users_service
+from app.clients.ldap_client import LdapClient
+from app.core.deps import get_ldap_client, get_users_service
 from app.core.errors import error_detail
 from app.core.security import get_current_user
-from app.schemas.user import NewPassword, User
+from app.schemas.user import NewPassword, StreamingUser, User
 from app.services.users_service import UsersService
 
 router = APIRouter(prefix="/user", tags=["user"])
@@ -74,6 +75,20 @@ async def get_user(
     try:
         user = service.get_user(current_user.login or "")
         return user.model_dump(exclude_none=True)
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.get("/streaming", response_model=StreamingUser)
+async def get_user_streaming(
+    current_user: User = Depends(get_current_user),
+    ldap_client: LdapClient = Depends(get_ldap_client),
+):
+    """Login and tenant (uidNumber) of the user, for the reads of the
+    streamed measures (ingest proxy, with the user credentials)"""
+    try:
+        login = current_user.login or ""
+        return StreamingUser(login=login, account_id=ldap_client.get_uid_number(login))
     except Exception as exc:
         raise _err(exc)
 
