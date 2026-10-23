@@ -74,6 +74,11 @@ class Settings(BaseSettings):
     # Web
     web_api_url: str
 
+    # Ingest proxy of the streamed measures: admin API (data deletion of
+    # deactivated users), disabled when empty
+    streaming_admin_url: str = ""
+    streaming_admin_token: str = ""
+
     # Site managers — comma-separated "site:url" pairs
     # e.g. SITEMANAGER_URLS=grenoble:http://grenoble.iot-lab.info:8080/eh,paris:http://...
     sitemanager_urls: str = ""

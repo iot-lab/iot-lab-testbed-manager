@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from app.clients.ldap_client import LdapClient, LdapException
+from app.clients.rest_client import RestClient
 from app.core.config import Settings
 from app.schemas.user import Group, User
 from app.utils.mail import send_email, send_template_email
@@ -127,6 +128,36 @@ class UsersService:
     def __init__(self, ldap_client: LdapClient, settings: Settings):
         self._ldap = ldap_client
         self._settings = settings
+
+    def _account_id(self, login: str) -> int | None:
+        """Tenant of the streamed measures of a user, None if unknown"""
+        if not self._settings.streaming_admin_url:
+            return None
+        try:
+            return self._ldap.get_uid_number(login)
+        except Exception:
+            logger.warning("uidNumber of %s not found", login, exc_info=True)
+            return None
+
+    async def _delete_streamed_data(self, login: str, account_id: int | None) -> None:
+        """Delete the streamed measures of a user (ingest proxy admin API).
+
+        Best effort: the database retention removes them anyway.
+        """
+        if not self._settings.streaming_admin_url or account_id is None:
+            return
+        try:
+            await RestClient(self._settings.streaming_admin_url).delete(
+                f"users/{account_id}",
+                headers={
+                    "Authorization": f"Bearer {self._settings.streaming_admin_token}"
+                },
+            )
+            logger.info("Streamed measures of %s deleted", login)
+        except Exception:
+            logger.warning(
+                "Streamed measures deletion of %s failed", login, exc_info=True
+            )
 
     # ─── users ─────────────────────────────────────────────────────────────
 
@@ -309,6 +340,8 @@ class UsersService:
                         "",
                         "sympa@inria.fr",
                     )
+                    login = mod_user.login or ""
+                    await self._delete_streamed_data(login, self._account_id(login))
         except (LdapException, Exception) as exc:
             raise RuntimeError("Modify user error") from exc
 
@@ -317,8 +350,10 @@ class UsersService:
     ) -> None:
         try:
             old_user = self._ldap.get_user(user.login or "")
+            account_id = self._account_id(user.login or "")
             self._ldap.delete_user(user, admin)
             logger.info("User %s deleted", user.login)
+            await self._delete_streamed_data(user.login or "", account_id)
             email = old_user.email or ""
             if not email.endswith("@iot-lab.info") and mailing_list:
                 await _send(

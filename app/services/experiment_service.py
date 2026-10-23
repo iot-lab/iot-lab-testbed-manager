@@ -81,9 +81,10 @@ def _read_wstoken(exp_dir: Path) -> WsToken:
     return WsToken.model_validate_json(f.read_text())
 
 
-def _write_wstoken(exp_dir: Path) -> None:
+def _write_wstoken(exp_dir: Path) -> str:
     token = str(uuid.uuid4())
     (exp_dir / "wstoken.json").write_text(json.dumps({"token": token}))
+    return token
 
 
 def _delete_wstoken(exp_dir: Path) -> None:
@@ -437,6 +438,17 @@ class ExperimentService:
             raise ValueError(f"Experiment state is not allowed: {job.state}")
         return _read_wstoken(self._exp_dir(owner, exp_id))
 
+    async def get_experiment_streaming_token(self, exp_id: int) -> tuple[str, str]:
+        """Experiment token and owner, for the ingest proxy (admin)
+
+        Valid from the experiment start until its gateways are stopped: the
+        token file exists, whatever the OAR job state (the gateways stream
+        their last measures while the job is finishing).
+        """
+        job = await self._oar.get_job_details(exp_id)
+        owner = job.user or ""
+        return _read_wstoken(self._exp_dir(owner, exp_id)).token, owner
+
     async def stop_experiment(self, exp_id: int, user_login: str, admin: bool) -> dict:
         # owner and state from the details of the active jobs: a burst of
         # deletions makes one OAR API call each, the DELETE, instead of two
@@ -487,7 +499,10 @@ class ExperimentService:
 
         nodes_by_na = await self._oar.get_nodes_properties_by_na()
         exp_sites = _create_experiment_sites(exp, job.user, nodes_by_na)  # type: ignore[arg-type]
-        _write_wstoken(exp_dir)
+        token = _write_wstoken(exp_dir)
+        # the gateways streaming the measures authenticate with it
+        for exp_site in exp_sites.values():
+            exp_site.token = token
 
         site_files: dict[str, list[tuple[str, bytes, str]]] = {}
         for site, exp_site in exp_sites.items():
@@ -537,11 +552,17 @@ class ExperimentService:
         """Called by OAR epilogue — notifies site managers to clean up."""
         job = await self._oar.get_job_details(exp_id)
         exp_dir = self._exp_dir(job.user, exp_id)
-        _delete_wstoken(exp_dir)
         sites = set(nodes_by_site(list(job.nodes or [])).keys())
         logger.info("Stop experiment %d (%s) on %s", exp_id, job.user, sorted(sites))
-        ret = await _dispatch_delete(self._site_map(), f"experiments/{exp_id}", sites)
-        _log_nodes_result(f"Stop experiment {exp_id} ({job.user})", ret)
+        try:
+            ret = await _dispatch_delete(
+                self._site_map(), f"experiments/{exp_id}", sites
+            )
+            _log_nodes_result(f"Stop experiment {exp_id} ({job.user})", ret)
+        finally:
+            # after the stop of the gateways: their last streamed measures
+            # are sent with a valid token
+            _delete_wstoken(exp_dir)
 
     async def get_experiment_nodes(
         self, exp_id: int, user_login: str, admin: bool

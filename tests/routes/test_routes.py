@@ -10,6 +10,7 @@ from app.core.deps import (
     get_experiment_service,
     get_experiments_service,
     get_firmware_service,
+    get_ldap_client,
     get_nodes_service,
     get_profiles_service,
     get_statistics_service,
@@ -923,3 +924,34 @@ def test_get_experiments_offset_empty_when_missing(as_admin):
     r = as_admin.get("/statistics/experiments/offset")
     assert r.status_code == 200
     assert r.json()["offset"] == []
+
+
+# ─── streaming access (ingest proxy) ──────────────────────────────────────────
+
+
+def test_get_experiment_streaming_access(as_admin):
+    svc = AsyncMock()
+    svc.get_experiment_streaming_token.return_value = ("tok-42", "alice")
+    ldap = MagicMock()
+    ldap.get_uid_number.return_value = 20042
+    app.dependency_overrides[get_experiment_service] = lambda: svc
+    app.dependency_overrides[get_ldap_client] = lambda: ldap
+    r = as_admin.get("/experiments/42/streaming")
+    assert r.status_code == 200
+    assert r.json() == {"token": "tok-42", "owner": "alice", "account_id": 20042}
+    ldap.get_uid_number.assert_called_once_with("alice")
+
+
+def test_get_experiment_streaming_access_no_token(as_admin):
+    svc = AsyncMock()
+    svc.get_experiment_streaming_token.side_effect = FileNotFoundError("no token")
+    app.dependency_overrides[get_experiment_service] = lambda: svc
+    app.dependency_overrides[get_ldap_client] = lambda: MagicMock()
+    r = as_admin.get("/experiments/42/streaming")
+    assert r.status_code == 404
+
+
+def test_get_experiment_streaming_access_admin_only(as_user):
+    app.dependency_overrides[get_experiment_service] = lambda: AsyncMock()
+    r = as_user.get("/experiments/42/streaming")
+    assert r.status_code == 403

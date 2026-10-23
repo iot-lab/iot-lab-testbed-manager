@@ -300,6 +300,15 @@ class LdapClient:
                 raise LdapException(f"User {login} not found")
             return self._entry_to_user(conn.entries[0], conn)
 
+    def get_uid_number(self, login: str) -> int:
+        """uidNumber of a user, the tenant of its streamed measures"""
+        dn = f"uid={login},{self._s.ldap_people_dn}"
+        with self._conn() as conn:
+            conn.search(dn, "(objectClass=*)", attributes=["uidNumber"])
+            if not conn.entries:
+                raise LdapException(f"User {login} not found")
+            return int(str(conn.entries[0]["uidNumber"].value))
+
     def get_users(
         self,
         status: str | None = None,

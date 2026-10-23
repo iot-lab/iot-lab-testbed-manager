@@ -7,15 +7,18 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.clients.ldap_client import LdapClient
 from app.clients.oar_client import AdmissionRefused
 from app.core.deps import (
     get_experiment_service,
     get_experiments_service,
+    get_ldap_client,
     get_nodes_service,
 )
 from app.core.errors import error_detail
 from app.core.forms import read_form
 from app.core.security import get_admin_user, get_current_user, is_current_user_admin
+from app.schemas.experiment import StreamingAccess
 from app.schemas.user import User
 from app.services.experiment_service import ExperimentService
 from app.services.experiments_service import ExperimentsService
@@ -232,6 +235,24 @@ async def get_experiment_wstoken(
         raise _err(exc)
 
 
+@router.get("/{id}/streaming", response_model=StreamingAccess)
+async def get_experiment_streaming_access(
+    id: int,
+    _admin_user: User = Depends(get_admin_user),
+    service: ExperimentService = Depends(get_experiment_service),
+    ldap_client: LdapClient = Depends(get_ldap_client),
+):
+    """Experiment token, owner and tenant, for the ingest proxy of the
+    streamed measures (admin only)"""
+    try:
+        token, owner = await service.get_experiment_streaming_token(id)
+        return StreamingAccess(
+            token=token, owner=owner, account_id=ldap_client.get_uid_number(owner)
+        )
+    except Exception as exc:
+        raise _err(exc)
+
+
 @router.get("/{id}/data")
 async def get_experiment_archive(
     id: int,
@@ -444,8 +465,9 @@ async def run_experiment_scripts(
         if site_assoc_json is None:
             site_assoc_json = _pop_json_part(
                 parts,
-                lambda d: isinstance(d, dict)
-                and ("script" in d or "scriptconfig" in d),
+                lambda d: (
+                    isinstance(d, dict) and ("script" in d or "scriptconfig" in d)
+                ),
             )
         if site_assoc_json is None:
             raise HTTPException(

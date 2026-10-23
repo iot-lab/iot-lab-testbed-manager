@@ -248,6 +248,20 @@ class TestLdapClientGetUser:
         assert user.login == "alice"
         assert user.status == UserState.active.value
 
+    def test_get_uid_number(self, ldap_settings):
+        client = LdapClient(ldap_settings)
+        entry = MagicMock()
+        entry.__getitem__.return_value.value = "20042"
+        conn = MagicMock()
+        conn.entries = [entry]
+        with patch.object(client, "_conn") as mock_ctx:
+            mock_ctx.return_value.__enter__ = MagicMock(return_value=conn)
+            mock_ctx.return_value.__exit__ = MagicMock(return_value=False)
+            assert client.get_uid_number("alice") == 20042
+            conn.entries = []
+            with pytest.raises(LdapException):
+                client.get_uid_number("bob")
+
     def test_get_user_without_groups_has_empty_set(self, ldap_settings):
         """The webportal calls user.groups.includes() after login: the key
         must be present (an empty set) even for users without groups."""

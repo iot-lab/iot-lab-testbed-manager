@@ -18,6 +18,8 @@ def tmp_settings(tmp_path):
     s.smtp_port = 25
     s.smtp_admin_email = "admin@iot-lab.info"
     s.web_api_url = "http://localhost:8080"
+    s.streaming_admin_url = ""
+    s.streaming_admin_token = ""
     return s
 
 
@@ -400,6 +402,59 @@ class TestUsersServiceAsync:
         ) as mock_send:
             await svc.modify_user(User(login="alice", status="inactive"))
         assert mock_send.call_count == 1
+
+    @pytest.mark.anyio
+    async def test_modify_user_deactivate_deletes_streamed_data(
+        self, tmp_settings, ldap_client
+    ):
+        from app.services.users_service import UsersService
+
+        tmp_settings.streaming_admin_url = "https://ingest/admin"
+        tmp_settings.streaming_admin_token = "admin-token"
+        ldap_client.get_user.return_value = User(
+            login="alice", email="alice@example.com", status="active"
+        )
+        ldap_client.get_uid_number.return_value = 20042
+        svc = UsersService(ldap_client, tmp_settings)
+        with (
+            patch("app.services.users_service._send", new_callable=AsyncMock),
+            patch("app.services.users_service.RestClient") as rest_class,
+        ):
+            rest_class.return_value.delete = AsyncMock(return_value="")
+            await svc.modify_user(User(login="alice", status="inactive"))
+        rest_class.assert_called_once_with("https://ingest/admin")
+        rest_class.return_value.delete.assert_awaited_once_with(
+            "users/20042", headers={"Authorization": "Bearer admin-token"}
+        )
+
+    @pytest.mark.anyio
+    async def test_streamed_data_deletion_best_effort(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(
+            login="alice", email="alice@example.com", status="active"
+        )
+        svc = UsersService(ldap_client, tmp_settings)
+        # disabled: no ingest proxy
+        with patch("app.services.users_service.RestClient") as rest_class:
+            await svc.delete_user(User(login="alice"))
+        rest_class.assert_not_called()
+        ldap_client.get_uid_number.assert_not_called()
+
+        # unknown uidNumber, proxy error: the user is deleted anyway
+        tmp_settings.streaming_admin_url = "https://ingest/admin"
+        ldap_client.get_uid_number.side_effect = Exception("no uidNumber")
+        with patch("app.services.users_service.RestClient") as rest_class:
+            await svc.delete_user(User(login="alice"))
+        rest_class.assert_not_called()
+
+        ldap_client.get_uid_number.side_effect = None
+        ldap_client.get_uid_number.return_value = 20042
+        with patch("app.services.users_service.RestClient") as rest_class:
+            rest_class.return_value.delete = AsyncMock(side_effect=OSError("down"))
+            await svc.delete_user(User(login="alice"))
+        rest_class.return_value.delete.assert_awaited_once()
+        assert ldap_client.delete_user.call_count == 3
 
     @pytest.mark.anyio
     async def test_modify_user_ldap_error_raises_runtime(

@@ -87,12 +87,50 @@ class M3Radio(BaseModel):
             raise ValueError("You must set a valid radio mode: sniffer or rssi")
 
 
+_OUTPUTS = ("oml", "jsonl", "streaming")
+_STREAMS = ("consumption", "radio", "event")
+_STREAMING_MAX_PERIOD = 3600 * 1000
+
+
+class ProfileStreaming(BaseModel):
+    """Streaming of the measures: downsampling period (ms), streams"""
+
+    period: int | None = None
+    streams: list[str] | None = None
+
+    def validate_fields(self) -> None:
+        if self.period is not None and not (0 <= self.period <= _STREAMING_MAX_PERIOD):
+            raise ValueError(
+                "You must set a valid streaming period in milliseconds: "
+                f"0..{_STREAMING_MAX_PERIOD}"
+            )
+        if self.streams is not None:
+            if not self.streams or any(s not in _STREAMS for s in self.streams):
+                raise ValueError(f"You must set valid streams: {_STREAMS}")
+
+
+class ProfileEvents(BaseModel):
+    """Events of GPIO lines, names of the node lines"""
+
+    gpios: list[str] | None = None
+
+    def validate_fields(self) -> None:
+        if not self.gpios or any(
+            not re.match(NAME_PATTERN, gpio) for gpio in self.gpios
+        ):
+            raise ValueError("You must set the names of the GPIO lines of the events")
+
+
 class M3Profile(BaseModel):
     nodearch: Literal["m3"] = "m3"
     profilename: str | None = Field(None, alias="profilename")
     power: str = "dc"
     consumption: M3Consumption | None = None
     radio: M3Radio | None = None
+    # measures outputs: oml (default), jsonl, streaming
+    outputs: list[str] | None = None
+    streaming: ProfileStreaming | None = None
+    events: ProfileEvents | None = None
 
     def validate_fields(self) -> None:
         if not self.profilename or not re.match(NAME_PATTERN, self.profilename):
@@ -101,14 +139,20 @@ class M3Profile(BaseModel):
             raise ValueError(
                 "You must define a right power mode (eg. battery is disable)"
             )
-        if self.radio is None and self.consumption is None:
+        if self.radio is None and self.consumption is None and self.events is None:
             raise ValueError(
-                "You must set a radio or consumption monitoring configuration"
+                "You must set a radio, consumption or events monitoring configuration"
             )
         if self.consumption:
             self.consumption.validate_fields()
         if self.radio:
             self.radio.validate_fields()
+        if self.outputs is not None and any(o not in _OUTPUTS for o in self.outputs):
+            raise ValueError(f"You must set valid measures outputs: {_OUTPUTS}")
+        if self.streaming:
+            self.streaming.validate_fields()
+        if self.events:
+            self.events.validate_fields()
 
 
 class A8Profile(M3Profile):

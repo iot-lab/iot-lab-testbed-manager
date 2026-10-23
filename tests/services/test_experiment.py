@@ -830,6 +830,14 @@ class TestStartExperimentWithFiles:
         assert "run.sh" in files_for_grenoble
         assert "cfg.json" in files_for_grenoble
 
+        # the site description has the experiment token
+        site_json = next(
+            data
+            for name, data, _ in captured[0]["grenoble"]
+            if name == "42grenoble.json"
+        )
+        assert json.loads(site_json)["token"] == _read_wstoken(exp_dir).token
+
 
 class TestStopExperimentSites:
     async def test_dispatches_delete(self, svc, oar, svc_settings):
@@ -848,6 +856,45 @@ class TestStopExperimentSites:
 
         mock_delete.assert_awaited_once()
         assert not (exp_dir / "wstoken.json").exists()
+
+    async def test_token_deleted_after_the_sites_stop(self, svc, oar, svc_settings):
+        oar.get_job_details.return_value = _make_job()
+        exp_dir = Path(svc_settings.experiments_home_path) / "alice" / "42"
+        exp_dir.mkdir(parents=True, exist_ok=True)
+        _write_wstoken(exp_dir)
+        token_exists = []
+
+        async def fake_delete(site_map, path, sites):
+            # the gateways stream their last measures during their stop
+            token_exists.append((exp_dir / "wstoken.json").exists())
+            raise RuntimeError("site unreachable")
+
+        with patch(
+            "app.services.experiment_service._dispatch_delete", side_effect=fake_delete
+        ):
+            with pytest.raises(RuntimeError):
+                await svc.stop_experiment_sites(42)
+
+        assert token_exists == [True]
+        # deleted even when a site fails
+        assert not (exp_dir / "wstoken.json").exists()
+
+
+class TestGetExperimentStreamingToken:
+    async def test_returns_token_and_owner(self, svc, oar, svc_settings):
+        # the job may be finishing: the token file is the reference
+        oar.get_job_details.return_value = _make_job(user="bob", state="Finishing")
+        exp_dir = Path(svc_settings.experiments_home_path) / "bob" / "42"
+        exp_dir.mkdir(parents=True, exist_ok=True)
+        _write_wstoken(exp_dir)
+        token, owner = await svc.get_experiment_streaming_token(42)
+        assert token == _read_wstoken(exp_dir).token
+        assert owner == "bob"
+
+    async def test_no_token(self, svc, oar):
+        oar.get_job_details.return_value = _make_job(state="Terminated")
+        with pytest.raises(FileNotFoundError):
+            await svc.get_experiment_streaming_token(42)
 
 
 class TestReloadExperiment:

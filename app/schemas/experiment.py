@@ -150,6 +150,15 @@ class WsToken(BaseModel):
     token: str
 
 
+class StreamingAccess(BaseModel):
+    """Experiment token and owner, for the ingest proxy of the streamed
+    measures. account_id: the owner uidNumber (database tenant)."""
+
+    token: str
+    owner: str
+    account_id: int
+
+
 class _ExperimentBase(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -494,6 +503,8 @@ class ExperimentSite(BaseModel):
     imageassociations: list[ImageAssociation] = Field(default_factory=list)
     siteassociations: SiteAssociations | None = None
     profiles: dict[str, Profile] = Field(default_factory=dict)
+    # experiment token, for the gateways streaming the measures
+    token: str | None = Field(default=None, repr=False)
 
     def get_firmware_names(self) -> set[str]:
         return {fa.firmwarename for fa in self.firmwareassociations if fa.firmwarename}

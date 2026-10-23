@@ -167,8 +167,44 @@ class TestM3ProfileValidation:
             ).validate_fields()
 
     def test_no_radio_no_consumption_raises(self):
-        with pytest.raises(ValueError, match="radio or consumption"):
+        with pytest.raises(ValueError, match="radio, consumption or events"):
             M3Profile(profilename="p1", nodearch="m3").validate_fields()
+
+    def test_valid_with_outputs_streaming_events(self):
+        p = M3Profile.model_validate(
+            {
+                "profilename": "p1",
+                "nodearch": "m3",
+                "outputs": ["oml", "jsonl", "streaming"],
+                "streaming": {"period": 100, "streams": ["consumption", "event"]},
+                "events": {"gpios": ["gpio1", "gpio2"]},
+            }
+        )
+        # events only: valid monitoring configuration
+        p.validate_fields()
+        assert p.model_dump()["streaming"] == {
+            "period": 100,
+            "streams": ["consumption", "event"],
+        }
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            {"outputs": ["csv"]},
+            {"streaming": {"period": -1}},
+            {"streaming": {"streams": ["sniffer"]}},
+            {"streaming": {"streams": []}},
+            {"events": {"gpios": []}},
+            {"events": {"gpios": ["bad name!"]}},
+        ],
+    )
+    def test_invalid_outputs_streaming_events(self, extra):
+        p = M3Profile.model_validate(
+            {"profilename": "p1", "nodearch": "m3", "events": {"gpios": ["gpio1"]}}
+            | extra
+        )
+        with pytest.raises(ValueError):
+            p.validate_fields()
 
     def test_valid_with_radio(self):
         from app.schemas.profile import M3Radio
