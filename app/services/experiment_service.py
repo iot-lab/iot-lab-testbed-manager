@@ -1,10 +1,12 @@
 """Single-experiment lifecycle: submit, stop, reload, dispatch, scripts, archive."""
 
+import asyncio
 import json
 import logging
 import time
 import uuid
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from app.clients.oar_client import OarClient
@@ -258,23 +260,49 @@ async def _site_call(site: str, url: str, call) -> dict[str, dict[str, str]]:
         raise SiteManagerError(site, url, exc) from exc
 
 
+async def _dispatch(
+    site_manager_map: dict[str, str],
+    path: str,
+    site_calls: dict[str, Callable[[RestClient], Awaitable[str]]],
+) -> dict[str, dict[str, str]]:
+    """Run the call of each site on its site manager, all the sites at once,
+    and merge their results.
+
+    The sites are independent: an experiment on three sites takes the time
+    of its slowest site, not the sum (the Java service called them one
+    after the other). Every site is called even when another fails, then
+    the first failure is raised, as the sequential calls raised it.
+    """
+    calls = []
+    for site, call in site_calls.items():
+        url = _site_url(site_manager_map, site, path)
+        if url:
+            calls.append(_site_call(site, url, call))
+    merged: dict[str, dict[str, str]] = {}
+    results = await asyncio.gather(*calls, return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+        for k, v in result.items():
+            merged.setdefault(k, {}).update(v)
+    return merged
+
+
 async def _dispatch_multipart(
     site_manager_map: dict[str, str],
     path: str,
     site_files: dict[str, list[tuple[str, bytes, str]]],
     params: dict | None = None,
 ) -> dict[str, dict[str, str]]:
-    merged: dict[str, dict[str, str]] = {}
-    for site, files in site_files.items():
-        url = _site_url(site_manager_map, site, path)
-        if not url:
-            continue
-        data = await _site_call(
-            site, url, lambda c: c.post_multipart(path, files, params=params)
-        )
-        for k, v in data.items():
-            merged.setdefault(k, {}).update(v)
-    return merged
+    return await _dispatch(
+        site_manager_map,
+        path,
+        {
+            # files bound per site: the lambdas run after the loop
+            site: lambda c, files=files: c.post_multipart(path, files, params=params)
+            for site, files in site_files.items()
+        },
+    )
 
 
 async def _dispatch_post(
@@ -282,15 +310,14 @@ async def _dispatch_post(
     path: str,
     site_bodies: dict[str, str],
 ) -> dict[str, dict[str, str]]:
-    merged: dict[str, dict[str, str]] = {}
-    for site, body in site_bodies.items():
-        url = _site_url(site_manager_map, site, path)
-        if not url:
-            continue
-        data = await _site_call(site, url, lambda c: c.post(path, body))
-        for k, v in data.items():
-            merged.setdefault(k, {}).update(v)
-    return merged
+    return await _dispatch(
+        site_manager_map,
+        path,
+        {
+            site: lambda c, body=body: c.post(path, body)
+            for site, body in site_bodies.items()
+        },
+    )
 
 
 async def _dispatch_put(
@@ -298,15 +325,9 @@ async def _dispatch_put(
     path: str,
     sites: set[str],
 ) -> dict[str, dict[str, str]]:
-    merged: dict[str, dict[str, str]] = {}
-    for site in sites:
-        url = _site_url(site_manager_map, site, path)
-        if not url:
-            continue
-        data = await _site_call(site, url, lambda c: c.put(path))
-        for k, v in data.items():
-            merged.setdefault(k, {}).update(v)
-    return merged
+    return await _dispatch(
+        site_manager_map, path, {site: lambda c: c.put(path) for site in sites}
+    )
 
 
 async def _dispatch_delete(
@@ -314,15 +335,9 @@ async def _dispatch_delete(
     path: str,
     sites: set[str],
 ) -> dict[str, dict[str, str]]:
-    merged: dict[str, dict[str, str]] = {}
-    for site in sites:
-        url = _site_url(site_manager_map, site, path)
-        if not url:
-            continue
-        data = await _site_call(site, url, lambda c: c.delete(path))
-        for k, v in data.items():
-            merged.setdefault(k, {}).update(v)
-    return merged
+    return await _dispatch(
+        site_manager_map, path, {site: lambda c: c.delete(path) for site in sites}
+    )
 
 
 async def _dispatch_get(
@@ -330,15 +345,9 @@ async def _dispatch_get(
     path: str,
     sites: set[str],
 ) -> dict[str, dict[str, str]]:
-    merged: dict[str, dict[str, str]] = {}
-    for site in sites:
-        url = _site_url(site_manager_map, site, path)
-        if not url:
-            continue
-        data = await _site_call(site, url, lambda c: c.get(path))
-        for k, v in data.items():
-            merged.setdefault(k, {}).update(v)
-    return merged
+    return await _dispatch(
+        site_manager_map, path, {site: lambda c: c.get(path) for site in sites}
+    )
 
 
 def _nodes_summary(exp) -> str:

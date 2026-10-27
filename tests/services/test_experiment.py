@@ -1101,6 +1101,101 @@ class TestSiteManagerErrors:
                 )
 
 
+class TestDispatchParallel:
+    """The sites are called at once, each with its own files."""
+
+    @staticmethod
+    def _sites(*names):
+        return {name: f"http://{name}:8080/eh" for name in names}
+
+    async def test_sites_called_concurrently(self):
+        import asyncio
+
+        from app.services.experiment_service import _dispatch_multipart
+
+        in_flight = 0
+        peak = 0
+
+        def client_for(url):
+            site = url.split("//")[1].split(":")[0]
+
+            async def post_multipart(path, files, params=None):
+                nonlocal in_flight, peak
+                in_flight += 1
+                peak = max(peak, in_flight)
+                await asyncio.sleep(0.05)
+                in_flight -= 1
+                assert files == [(site, b"", "")]
+                return json.dumps({"0": {f"m3-1.{site}": ""}})
+
+            client = MagicMock()
+            client.post_multipart = post_multipart
+            return client
+
+        sites = ["grenoble", "lille", "saclay"]
+        with patch(
+            "app.services.experiment_service._site_client", side_effect=client_for
+        ):
+            ret = await _dispatch_multipart(
+                self._sites(*sites),
+                "experiments/1",
+                {site: [(site, b"", "")] for site in sites},
+            )
+        assert peak == 3
+        assert ret == {"0": {f"m3-1.{site}": "" for site in sites}}
+
+    async def test_post_bodies_bound_per_site(self):
+        from app.services.experiment_service import _dispatch_post
+
+        def client_for(url):
+            client = MagicMock()
+            client.post = AsyncMock(
+                side_effect=lambda path, body: json.dumps({"0": {body: ""}})
+            )
+            return client
+
+        with patch(
+            "app.services.experiment_service._site_client", side_effect=client_for
+        ):
+            ret = await _dispatch_post(
+                self._sites("grenoble", "lille"),
+                "nodes?start",
+                {"grenoble": "g-body", "lille": "l-body"},
+            )
+        assert ret == {"0": {"g-body": "", "l-body": ""}}
+
+    async def test_failing_site_does_not_stop_the_others(self):
+        import httpx
+
+        from app.services.experiment_service import SiteManagerError, _dispatch_delete
+
+        called = []
+
+        def client_for(url):
+            site = url.split("//")[1].split(":")[0]
+
+            async def delete(path):
+                called.append(site)
+                if site == "lille":
+                    raise httpx.ConnectError("refused")
+                return json.dumps({"0": {site: ""}})
+
+            client = MagicMock()
+            client.delete = delete
+            return client
+
+        with patch(
+            "app.services.experiment_service._site_client", side_effect=client_for
+        ):
+            with pytest.raises(SiteManagerError, match="lille"):
+                await _dispatch_delete(
+                    self._sites("grenoble", "lille", "saclay"),
+                    "experiments/1",
+                    {"grenoble", "lille", "saclay"},
+                )
+        assert sorted(called) == ["grenoble", "lille", "saclay"]
+
+
 class TestDispatchLogging:
     @pytest.mark.anyio
     async def test_unknown_site_is_warned(self, caplog):
