@@ -233,7 +233,9 @@ def _compute_cluster_size(nb_nodes: int, cluster_sizes: list[int]) -> int | None
 
 class OarClient:
     def __init__(self, settings: Settings):
-        self._rest = RestClient(settings.oar_api_url)
+        self._rest = RestClient(
+            settings.oar_api_url, max_requests=settings.oar_api_max_requests
+        )
         self._pg = PostgresClient(
             host=settings.oar_db_host,
             dbname=settings.oar_db_name,

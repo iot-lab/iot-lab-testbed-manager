@@ -87,28 +87,59 @@ async def close_clients() -> None:
         await client.aclose()
 
 
+# Bound on the requests in flight to one backend, per event loop and base
+# URL (an asyncio semaphore is bound to its loop)
+_slots: dict[tuple[int, str, int], asyncio.Semaphore] = {}
+
+
+def _slot(base: str, max_requests: int) -> asyncio.Semaphore | None:
+    if max_requests <= 0:
+        return None
+    key = (id(asyncio.get_running_loop()), base, max_requests)
+    slot = _slots.get(key)
+    if slot is None:
+        slot = _slots[key] = asyncio.Semaphore(max_requests)
+    return slot
+
+
 class RestClient:
-    def __init__(self, base_url: str, timeout: httpx.Timeout = _TIMEOUT):
+    def __init__(
+        self,
+        base_url: str,
+        timeout: httpx.Timeout = _TIMEOUT,
+        max_requests: int = 0,
+    ):
+        """max_requests: requests in flight to this backend at most, the
+        others waiting their turn (0: no bound)."""
         self._base = base_url.rstrip("/")
         self._timeout = timeout
+        self._max_requests = max_requests
+
+    async def _send(self, method: str, url: str, **kwargs) -> httpx.Response:
+        slot = _slot(self._base, self._max_requests)
+        if slot is None:
+            return await _get_client().request(method, url, **kwargs)
+        async with slot:
+            return await _get_client().request(method, url, **kwargs)
 
     async def get(self, path: str, headers: dict | None = None) -> str:
         url = f"{self._base}/{path}"
         try:
-            r = await _get_client().get(
-                url, headers=headers or {}, timeout=self._timeout
+            r = await self._send(
+                "GET", url, headers=headers or {}, timeout=self._timeout
             )
         except httpx.RemoteProtocolError:
             # The server closed a kept-alive connection as the request went
             # out: a GET is safe to send again, once, on a new connection
-            r = await _get_client().get(
-                url, headers=headers or {}, timeout=self._timeout
+            r = await self._send(
+                "GET", url, headers=headers or {}, timeout=self._timeout
             )
         return _check(r, (200,))
 
     async def post(self, path: str, json_body: str, headers: dict | None = None) -> str:
         h = {"Content-Type": "application/json", **(headers or {})}
-        r = await _get_client().post(
+        r = await self._send(
+            "POST",
             f"{self._base}/{path}",
             content=json_body,
             headers=h,
@@ -117,12 +148,15 @@ class RestClient:
         return _check(r, (200, 201))
 
     async def put(self, path: str) -> str:
-        r = await _get_client().put(f"{self._base}/{path}", timeout=self._timeout)
+        r = await self._send("PUT", f"{self._base}/{path}", timeout=self._timeout)
         return _check(r, (200, 202))
 
     async def delete(self, path: str, headers: dict | None = None) -> str:
-        r = await _get_client().delete(
-            f"{self._base}/{path}", headers=headers or {}, timeout=self._timeout
+        r = await self._send(
+            "DELETE",
+            f"{self._base}/{path}",
+            headers=headers or {},
+            timeout=self._timeout,
         )
         return _check(r, (200, 202))
 

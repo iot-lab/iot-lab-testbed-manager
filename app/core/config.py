@@ -50,6 +50,12 @@ class Settings(BaseSettings):
 
     # OAR scheduler
     oar_api_url: str
+    # Requests sent to the OAR API at the same time by one worker; 0: no
+    # bound. The OAR API serves one request per FastCGI process (30 in
+    # prod) and Apache drops the connections beyond its 150 workers: the
+    # extra requests wait in the testbed manager instead. 8: with 4
+    # workers, about one request per FastCGI process.
+    oar_api_max_requests: int = 8
     oar_db_host: str
     oar_db_name: str
     oar_db_user: str

@@ -303,3 +303,54 @@ class TestKeepAlive:
             with pytest.raises(httpx.RemoteProtocolError):
                 await RestClient("http://oar/api").post("jobs", "{}")
         assert route.call_count == 1
+
+
+class TestMaxRequests:
+    @pytest.mark.anyio
+    async def test_requests_in_flight_bounded(self):
+        import asyncio
+
+        import httpx
+        import respx
+
+        in_flight = 0
+        highest = 0
+
+        async def answer(request):
+            nonlocal in_flight, highest
+            in_flight += 1
+            highest = max(highest, in_flight)
+            await asyncio.sleep(0.01)
+            in_flight -= 1
+            return httpx.Response(200, text="{}")
+
+        client = RestClient("http://oar/api", max_requests=3)
+        with respx.mock:
+            respx.get("http://oar/api/jobs").mock(side_effect=answer)
+            await asyncio.gather(*(client.get("jobs") for _ in range(10)))
+        assert highest == 3
+
+    @pytest.mark.anyio
+    async def test_no_bound_by_default(self):
+        import asyncio
+
+        import httpx
+        import respx
+
+        in_flight = 0
+        highest = 0
+
+        async def answer(request):
+            nonlocal in_flight, highest
+            in_flight += 1
+            highest = max(highest, in_flight)
+            await asyncio.sleep(0.01)
+            in_flight -= 1
+            return httpx.Response(200, text="{}")
+
+        with respx.mock:
+            respx.get("http://oar/api/jobs").mock(side_effect=answer)
+            await asyncio.gather(
+                *(RestClient("http://oar/api").get("jobs") for _ in range(10))
+            )
+        assert highest == 10
