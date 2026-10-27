@@ -6,6 +6,7 @@ from datetime import datetime
 
 import ldap3
 from ldap3 import MODIFY_ADD, MODIFY_DELETE, MODIFY_REPLACE, Connection, Server
+from ldap3.utils.conv import escape_filter_chars
 from passlib.hash import ldap_salted_sha1
 
 from app.core.config import Settings, get_settings
@@ -160,7 +161,16 @@ class LdapClient:
             "employeeType",
         ]
 
-    def _entry_to_user(self, entry: ldap3.Entry, conn: Connection) -> User:
+    def _entry_to_user(
+        self,
+        entry: ldap3.Entry,
+        conn: Connection,
+        groups_by_login: dict[str, list[str]] | None = None,
+    ) -> User:
+        """User of an LDAP entry; its groups from groups_by_login when
+        given (listings: one groups map for all the users), else searched
+        for this user alone."""
+
         def val(attr: str) -> str | None:
             a = entry[attr] if attr in entry else None
             return str(a.value) if a and a.value else None
@@ -178,8 +188,10 @@ class LdapClient:
             ssh_keys = [str(v) for v in ssh_attr.values if str(v)]
 
         # secondary groups
-        groups_by_login = self._groups_by_login(conn)
-        user_groups = set(groups_by_login.get(login, []))
+        if groups_by_login is None:
+            user_groups = self._user_groups(conn, login)
+        else:
+            user_groups = set(groups_by_login.get(login, []))
 
         return User(
             firstName=val("givenName"),
@@ -257,12 +269,9 @@ class LdapClient:
             attributes=self._user_attrs(),
             size_limit=MAX_USERS,
         )
-        users = []
-        for entry in conn.entries:
-            if entry.entry_dn == self._s.ldap_people_dn:
-                continue
-            users.append(self._entry_to_user(entry, conn))
-        return users
+        entries = [e for e in conn.entries if e.entry_dn != self._s.ldap_people_dn]
+        groups_by_login = self._groups_by_login(conn)
+        return [self._entry_to_user(entry, conn, groups_by_login) for entry in entries]
 
     @staticmethod
     def _user_matches(user: User, search: str) -> bool:
@@ -462,6 +471,21 @@ class LdapClient:
             else:
                 groups[name] = []
         return groups
+
+    def _user_groups(self, conn: Connection, login: str) -> set[str]:
+        """Secondary groups of one user: the groups listing them, without
+        loading every group and its members (done on each authentication
+        before: thousands of members in the training groups)."""
+        conn.search(
+            self._s.ldap_group_dn,
+            f"(memberUid={escape_filter_chars(login)})",
+            attributes=["cn"],
+        )
+        return {
+            name
+            for name in (str(entry["cn"].value) for entry in conn.entries)
+            if not any(r in name for r in _RESERVED_GROUPS)
+        }
 
     def _groups_by_login(self, conn: Connection) -> dict[str, list[str]]:
         """Return {login: [group_name, ...]}."""

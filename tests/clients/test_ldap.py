@@ -208,10 +208,35 @@ class TestLdapClientGetUser:
 
         def search_side_effect(*args, **kwargs):
             call_count[0] += 1
-            conn.entries = [user_entry] if call_count[0] == 1 else [group_entry]
+            if call_count[0] == 1:
+                conn.entries = [user_entry]
+                return
+            # the group search filters on the member, as the server does
+            ldap_filter = args[1]
+            member = ldap_filter.removeprefix("(memberUid=").removesuffix(")")
+            conn.entries = [group_entry] if member in (groups or []) else []
 
         conn.search = MagicMock(side_effect=search_side_effect)
         return conn
+
+    def test_get_user_groups_searched_for_this_user_only(self, ldap_settings):
+        client = LdapClient(ldap_settings)
+        conn = self._conn_for_user("alice", shadow="-1", groups=["alice"])
+        with patch.object(client, "_conn") as mock_ctx:
+            mock_ctx.return_value.__enter__ = MagicMock(return_value=conn)
+            mock_ctx.return_value.__exit__ = MagicMock(return_value=False)
+            user = client.get_user("alice")
+        assert user.groups == {"testgroup"}
+        group_search = conn.search.call_args_list[1]
+        assert group_search.args[1] == "(memberUid=alice)"
+        assert group_search.kwargs["attributes"] == ["cn"]
+
+    def test_user_groups_filter_escaped(self, ldap_settings):
+        client = LdapClient(ldap_settings)
+        conn = _make_conn()
+        conn.entries = []
+        client._user_groups(conn, "a*)(cn=*")
+        assert conn.search.call_args.args[1] == r"(memberUid=a\2a\29\28cn=\2a)"
 
     def test_get_user_active(self, ldap_settings):
         client = LdapClient(ldap_settings)
