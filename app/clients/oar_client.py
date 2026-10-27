@@ -63,6 +63,14 @@ WHERE
 """
 
 
+# Nodes of an experiment that OAR would not run it on
+_INVALID_NODES_SQL = """
+SELECT DISTINCT network_address
+FROM resources
+WHERE network_address = ANY(?) AND state IN ('Suspected', 'Dead')
+"""
+
+
 class OarException(Exception):
     pass
 
@@ -464,12 +472,17 @@ class OarClient:
     async def check_job_resources_state(
         self, user_login: str, exp_nodes: set[str]
     ) -> None:
-        resources = await self.get_resources(user_login, "all", "all", "all")
-        invalid = sorted(
-            r.network_address or ""
-            for r in resources
-            if r.network_address in exp_nodes and r.state in ("Suspected", "Dead")
-        )
+        """Refuse an experiment on Suspected or Dead nodes.
+
+        Reads the states of the experiment's nodes in the OAR database: the
+        full resources listing of the OAR API (with the busy nodes, from the
+        running jobs) cost every submission two heavy API calls, and under a
+        burst of submissions the API dropped some of them.
+        """
+        if not exp_nodes:
+            return
+        rows = await self._pg.fetch(_INVALID_NODES_SQL, sorted(exp_nodes))
+        invalid = sorted(row["network_address"] for row in rows)
         if invalid:
             raise NodeException(f"Invalid nodes state: {invalid}")
 

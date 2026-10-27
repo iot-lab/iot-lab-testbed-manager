@@ -59,11 +59,22 @@ SITE_MANAGER_TIMEOUT = httpx.Timeout(480.0, connect=10.0)
 _clients: dict[int, httpx.AsyncClient] = {}
 
 
+# Idle connections are dropped before the servers' own keep-alive timeout
+# (Apache of the OAR API: 5s, the httpx default too): otherwise a request can
+# go out on a connection the server is closing at that moment and fail with
+# "Server disconnected without sending a response" (seen under bursts of
+# submissions, 2026-10-27 benchmarks).
+_KEEPALIVE_EXPIRY = 2.0  # seconds
+
+
 def _get_client() -> httpx.AsyncClient:
     loop_id = id(asyncio.get_running_loop())
     client = _clients.get(loop_id)
     if client is None or client.is_closed:
-        client = httpx.AsyncClient(timeout=_TIMEOUT)
+        client = httpx.AsyncClient(
+            timeout=_TIMEOUT,
+            limits=httpx.Limits(keepalive_expiry=_KEEPALIVE_EXPIRY),
+        )
         _clients[loop_id] = client
     return client
 
@@ -82,9 +93,17 @@ class RestClient:
         self._timeout = timeout
 
     async def get(self, path: str, headers: dict | None = None) -> str:
-        r = await _get_client().get(
-            f"{self._base}/{path}", headers=headers or {}, timeout=self._timeout
-        )
+        url = f"{self._base}/{path}"
+        try:
+            r = await _get_client().get(
+                url, headers=headers or {}, timeout=self._timeout
+            )
+        except httpx.RemoteProtocolError:
+            # The server closed a kept-alive connection as the request went
+            # out: a GET is safe to send again, once, on a new connection
+            r = await _get_client().get(
+                url, headers=headers or {}, timeout=self._timeout
+            )
         return _check(r, (200,))
 
     async def post(self, path: str, json_body: str, headers: dict | None = None) -> str:

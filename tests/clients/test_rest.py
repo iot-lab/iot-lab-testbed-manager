@@ -264,3 +264,42 @@ class TestRestClientErrorMessage:
 
     def test_plain_message_is_the_body(self):
         assert RestClientError("quota exceeded").body == "quota exceeded"
+
+
+class TestKeepAlive:
+    @pytest.mark.anyio
+    async def test_idle_connections_dropped_before_apache_closes_them(self):
+        pool = _get_client()._transport._pool
+        # Apache's KeepAliveTimeout is 5s
+        assert pool._keepalive_expiry < 5.0
+
+    @pytest.mark.anyio
+    async def test_get_sent_again_when_the_server_drops_the_connection(self):
+        import httpx
+        import respx
+
+        with respx.mock:
+            route = respx.get("http://oar/api/resources").mock(
+                side_effect=[
+                    httpx.RemoteProtocolError(
+                        "Server disconnected without sending a response."
+                    ),
+                    httpx.Response(200, text='{"items":[]}'),
+                ]
+            )
+            result = await RestClient("http://oar/api").get("resources")
+        assert result == '{"items":[]}'
+        assert route.call_count == 2
+
+    @pytest.mark.anyio
+    async def test_post_not_sent_again(self):
+        import httpx
+        import respx
+
+        with respx.mock:
+            route = respx.post("http://oar/api/jobs").mock(
+                side_effect=httpx.RemoteProtocolError("dropped")
+            )
+            with pytest.raises(httpx.RemoteProtocolError):
+                await RestClient("http://oar/api").post("jobs", "{}")
+        assert route.call_count == 1

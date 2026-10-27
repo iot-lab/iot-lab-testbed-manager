@@ -827,31 +827,22 @@ class TestOarClient:
     async def test_check_job_resources_state_all_alive(self, oar_settings):
         client = OarClient(oar_settings)
         client._rest = AsyncMock()
-        items_payload = json.dumps(
-            {
-                "api_timestamp": 0,
-                "items": [
-                    {
-                        "id": 1,
-                        "network_address": "m3-1.grenoble.iot-lab.info",
-                        "site": "grenoble",
-                        "archi": "m3:at86rf231",
-                        "state": "Alive",
-                        "production": "YES",
-                        "uid": "1",
-                        "mobile": 0,
-                        "camera": 0,
-                        "power_control": 0,
-                        "power_consumption": 0,
-                        "radio_sniffing": 0,
-                    }
-                ],
-            }
-        )
-        client._rest.get.return_value = items_payload
-        client._resources_by_id = {}
-        # Should NOT raise when all nodes are Alive
+        client._pg = AsyncMock()
+        client._pg.fetch.return_value = []
+        # Should NOT raise when no node is Suspected or Dead
         await client.check_job_resources_state("alice", {"m3-1.grenoble.iot-lab.info"})
+        query, nodes = client._pg.fetch.call_args.args
+        assert "state IN ('Suspected', 'Dead')" in query
+        assert nodes == ["m3-1.grenoble.iot-lab.info"]
+        # the database only: no OAR API call per submission
+        client._rest.get.assert_not_called()
+
+    @pytest.mark.anyio
+    async def test_check_job_resources_state_no_nodes(self, oar_settings):
+        client = OarClient(oar_settings)
+        client._pg = AsyncMock()
+        await client.check_job_resources_state("alice", set())
+        client._pg.fetch.assert_not_called()
 
     @pytest.mark.anyio
     async def test_get_cluster_size_non_int_key_skipped(self, oar_settings):
@@ -866,32 +857,14 @@ class TestOarClient:
     @pytest.mark.anyio
     async def test_check_job_resources_state_raises_on_dead(self, oar_settings):
         client = OarClient(oar_settings)
-        client._rest = AsyncMock()
-        client._rest.get.return_value = json.dumps(
-            {
-                "api_timestamp": 0,
-                "items": [
-                    {
-                        "id": 1,
-                        "network_address": "m3-1.grenoble.iot-lab.info",
-                        "site": "grenoble",
-                        "archi": "m3:at86rf231",
-                        "state": "Dead",
-                        "production": "YES",
-                        "uid": "1",
-                        "mobile": 0,
-                        "camera": 0,
-                        "power_control": 0,
-                        "power_consumption": 0,
-                        "radio_sniffing": 0,
-                    }
-                ],
-            }
-        )
-        client._resources_by_id = {}
-        with pytest.raises(NodeException):
+        client._pg = AsyncMock()
+        client._pg.fetch.return_value = [
+            {"network_address": "m3-2.grenoble.iot-lab.info"},
+            {"network_address": "m3-1.grenoble.iot-lab.info"},
+        ]
+        with pytest.raises(NodeException, match=r"m3-1.*m3-2"):
             await client.check_job_resources_state(
-                "alice", {"m3-1.grenoble.iot-lab.info"}
+                "alice", {"m3-1.grenoble.iot-lab.info", "m3-2.grenoble.iot-lab.info"}
             )
 
 
