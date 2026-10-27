@@ -823,26 +823,71 @@ class TestOarClient:
         result = await client.get_resources("alice", "all", "all", "Alive")
         assert result == []
 
+    @staticmethod
+    def _listing(*nodes):
+        return json.dumps(
+            {
+                "items": [
+                    {"id": i, "network_address": address, "state": state}
+                    for i, (address, state) in enumerate(nodes, 1)
+                ]
+            }
+        )
+
     @pytest.mark.anyio
     async def test_check_job_resources_state_all_alive(self, oar_settings):
         client = OarClient(oar_settings)
         client._rest = AsyncMock()
-        client._pg = AsyncMock()
-        client._pg.fetch.return_value = []
+        client._rest.get.return_value = self._listing(
+            ("m3-1.grenoble.iot-lab.info", "Alive")
+        )
         # Should NOT raise when no node is Suspected or Dead
         await client.check_job_resources_state("alice", {"m3-1.grenoble.iot-lab.info"})
-        query, nodes = client._pg.fetch.call_args.args
-        assert "state IN ('Suspected', 'Dead')" in query
-        assert nodes == ["m3-1.grenoble.iot-lab.info"]
-        # the database only: no OAR API call per submission
-        client._rest.get.assert_not_called()
+        # the resources listing only: not the running jobs too
+        client._rest.get.assert_called_once()
+        assert "resources/full.json" in client._rest.get.call_args.args[0]
+
+    @pytest.mark.anyio
+    async def test_check_job_resources_state_listing_reused(self, oar_settings):
+        client = OarClient(oar_settings)
+        client._rest = AsyncMock()
+        client._rest.get.return_value = self._listing(
+            ("m3-1.grenoble.iot-lab.info", "Alive")
+        )
+        for _ in range(3):
+            await client.check_job_resources_state(
+                "alice", {"m3-1.grenoble.iot-lab.info"}
+            )
+        client._rest.get.assert_called_once()
+
+    @pytest.mark.anyio
+    async def test_check_job_resources_state_concurrent_one_load(self, oar_settings):
+        import asyncio
+
+        client = OarClient(oar_settings)
+        client._rest = AsyncMock()
+
+        async def slow_get(path):
+            await asyncio.sleep(0.01)
+            return self._listing(("m3-1.grenoble.iot-lab.info", "Alive"))
+
+        client._rest.get.side_effect = slow_get
+        await asyncio.gather(
+            *(
+                client.check_job_resources_state(
+                    "alice", {"m3-1.grenoble.iot-lab.info"}
+                )
+                for _ in range(10)
+            )
+        )
+        assert client._rest.get.call_count == 1
 
     @pytest.mark.anyio
     async def test_check_job_resources_state_no_nodes(self, oar_settings):
         client = OarClient(oar_settings)
-        client._pg = AsyncMock()
+        client._rest = AsyncMock()
         await client.check_job_resources_state("alice", set())
-        client._pg.fetch.assert_not_called()
+        client._rest.get.assert_not_called()
 
     @pytest.mark.anyio
     async def test_get_cluster_size_non_int_key_skipped(self, oar_settings):
@@ -857,14 +902,27 @@ class TestOarClient:
     @pytest.mark.anyio
     async def test_check_job_resources_state_raises_on_dead(self, oar_settings):
         client = OarClient(oar_settings)
-        client._pg = AsyncMock()
-        client._pg.fetch.return_value = [
-            {"network_address": "m3-2.grenoble.iot-lab.info"},
-            {"network_address": "m3-1.grenoble.iot-lab.info"},
-        ]
+        client._rest = AsyncMock()
+        client._rest.get.return_value = json.dumps(
+            {
+                "items": [
+                    {"network_address": "m3-1.grenoble.iot-lab.info", "state": "Dead"},
+                    {
+                        "network_address": "m3-2.grenoble.iot-lab.info",
+                        "state": "Suspected",
+                    },
+                    {"network_address": "m3-3.grenoble.iot-lab.info", "state": "Alive"},
+                ]
+            }
+        )
         with pytest.raises(NodeException, match=r"m3-1.*m3-2"):
             await client.check_job_resources_state(
-                "alice", {"m3-1.grenoble.iot-lab.info", "m3-2.grenoble.iot-lab.info"}
+                "alice",
+                {
+                    "m3-1.grenoble.iot-lab.info",
+                    "m3-2.grenoble.iot-lab.info",
+                    "m3-3.grenoble.iot-lab.info",
+                },
             )
 
 

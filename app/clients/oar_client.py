@@ -1,5 +1,7 @@
+import asyncio
 import json
 import re
+import time
 from datetime import UTC, datetime
 from typing import Any
 
@@ -63,12 +65,27 @@ WHERE
 """
 
 
-# Nodes of an experiment that OAR would not run it on
-_INVALID_NODES_SQL = """
-SELECT DISTINCT network_address
-FROM resources
-WHERE network_address = ANY(?) AND state IN ('Suspected', 'Dead')
-"""
+# Node states for the submission checks: (loaded at, {node: state}), per
+# worker process, kept _STATES_TTL_SECONDS
+_STATES_TTL_SECONDS = 10.0
+_states_cache: tuple[float, dict[str, str]] | None = None
+# One load at a time, the concurrent submissions waiting for it; per event
+# loop, as an asyncio lock is bound to its loop
+_states_locks: dict[int, asyncio.Lock] = {}
+
+
+def _states_lock() -> asyncio.Lock:
+    loop_id = id(asyncio.get_running_loop())
+    lock = _states_locks.get(loop_id)
+    if lock is None:
+        lock = _states_locks[loop_id] = asyncio.Lock()
+    return lock
+
+
+def reset_states_cache() -> None:
+    """Forget the node states (tests)."""
+    global _states_cache  # noqa: PLW0603
+    _states_cache = None
 
 
 class OarException(Exception):
@@ -472,19 +489,45 @@ class OarClient:
     async def check_job_resources_state(
         self, user_login: str, exp_nodes: set[str]
     ) -> None:
-        """Refuse an experiment on Suspected or Dead nodes.
-
-        Reads the states of the experiment's nodes in the OAR database: the
-        full resources listing of the OAR API (with the busy nodes, from the
-        running jobs) cost every submission two heavy API calls, and under a
-        burst of submissions the API dropped some of them.
-        """
+        """Refuse an experiment on Suspected or Dead nodes."""
         if not exp_nodes:
             return
-        rows = await self._pg.fetch(_INVALID_NODES_SQL, sorted(exp_nodes))
-        invalid = sorted(row["network_address"] for row in rows)
+        states = await self._get_resources_states()
+        invalid = sorted(
+            node for node in exp_nodes if states.get(node) in ("Suspected", "Dead")
+        )
         if invalid:
             raise NodeException(f"Invalid nodes state: {invalid}")
+
+    async def _get_resources_states(self) -> dict[str, str]:
+        """State of every node, from the OAR API, kept a few seconds.
+
+        Every submission checks its nodes: the full resources listing (and
+        the running jobs, for the busy nodes) on each one made a burst of
+        submissions saturate the OAR API (benchmarks of 2026-10-27). One
+        listing serves the submissions of the next seconds; a node turning
+        Suspected meanwhile fails at the start of its experiment instead of
+        at its submission.
+        """
+        global _states_cache  # noqa: PLW0603 - shared by the OarClient instances
+        now = time.monotonic()
+        if _states_cache and now - _states_cache[0] < _STATES_TTL_SECONDS:
+            return _states_cache[1]
+        async with _states_lock():
+            if _states_cache and now - _states_cache[0] < _STATES_TTL_SECONDS:
+                return _states_cache[1]
+            try:
+                raw = await self._rest.get(f"resources/full.json?limit={_OAR_LIMIT}")
+                data = json.loads(raw)
+            except (RestClientError, json.JSONDecodeError) as exc:
+                raise OarException("Get OAR resources error") from exc
+            states = {
+                item["network_address"]: item.get("state") or ""
+                for item in data.get("items") or []
+                if item.get("network_address")
+            }
+            _states_cache = (time.monotonic(), states)
+            return states
 
     async def _get_busy_resources(self) -> set[str]:
         jobs = await self.get_jobs_details(

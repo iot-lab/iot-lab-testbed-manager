@@ -20,11 +20,14 @@ def _reset_node_cache():
     The cache is shared across OarClient instances for the lifetime of the
     process, so it must be reset so one test's data never leaks into another.
     """
+    from app.clients.oar_client import reset_states_cache
     from app.core.node_cache import get_node_cache
 
     get_node_cache().invalidate()
+    reset_states_cache()
     yield
     get_node_cache().invalidate()
+    reset_states_cache()
 
 
 @pytest.fixture(autouse=True)
