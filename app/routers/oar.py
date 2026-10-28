@@ -1,5 +1,6 @@
 """OAR router — prologue/epilogue callbacks from OAR scheduler (path prefix /oar)."""
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, Body, Depends, HTTPException, status
@@ -11,6 +12,12 @@ from app.services.experiment_service import ExperimentService
 
 router = APIRouter(prefix="/oar", tags=["oar"])
 logger = logging.getLogger(__name__)
+
+# OAR kills the server prologue/epilogue script after 480 s
+# (SERVER_PROLOGUE_EPILOGUE_TIMEOUT) and then stops all its scheduling
+# queues; the script gives up on its request after 450 s. Answering an
+# error before that keeps the queues active: the script logs it and exits 0.
+SCRIPT_DEADLINE = 420  # seconds
 
 
 def _job_id(body: dict) -> int:
@@ -31,7 +38,8 @@ async def oar_prologue(
 ):
     exp_id = _job_id(body)
     try:
-        await service.start_experiment(exp_id)
+        async with asyncio.timeout(SCRIPT_DEADLINE):
+            await service.start_experiment(exp_id)
     except Exception as exc:
         logger.exception("Prologue failed for experiment %s", exp_id)
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))
@@ -45,7 +53,8 @@ async def oar_epilogue(
 ):
     exp_id = _job_id(body)
     try:
-        await service.stop_experiment_sites(exp_id)
+        async with asyncio.timeout(SCRIPT_DEADLINE):
+            await service.stop_experiment_sites(exp_id)
     except Exception as exc:
         logger.exception("Epilogue failed for experiment %s", exp_id)
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))

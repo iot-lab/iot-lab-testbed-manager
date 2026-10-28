@@ -50,8 +50,8 @@ _TIMEOUT = httpx.Timeout(120.0, connect=10.0)
 
 # Site managers start and stop experiments synchronously: their gateway
 # thread pool waits up to 360s, plus the firewall and Linux distribution
-# setup. OAR bounds the prologue/epilogue to 8 minutes, so wait as long as
-# OAR would before giving up on a site.
+# setup. The prologue/epilogue as a whole is bounded below OAR's 8 minutes
+# (app.routers.oar.SCRIPT_DEADLINE), which cancels these calls first.
 SITE_MANAGER_TIMEOUT = httpx.Timeout(480.0, connect=10.0)
 
 # Shared httpx client per event loop, reused across requests to avoid a new
