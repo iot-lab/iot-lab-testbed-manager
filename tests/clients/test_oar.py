@@ -420,6 +420,188 @@ class TestOarClient:
         assert result.id == 42
         assert "m3-1.grenoble.iot-lab.info" in (result.nodes or [])
 
+    @staticmethod
+    def _job(job_id, state="Running"):
+        return {
+            "id": job_id,
+            "name": "e",
+            "owner": "alice",
+            "state": state,
+            "submission_time": 0,
+            "start_time": 1000,
+            "stop_time": 0,
+            "command": "/bin/sleep 600",
+            "resources": [{"id": 1}],
+            "scheduled_start": 1000,
+            "wanted_resources": "",
+        }
+
+    @staticmethod
+    def _row(job_id, state="Running"):
+        """A row of jobs/table, as the OAR API gives it."""
+        return {
+            "id": job_id,
+            "job_id": job_id,
+            "job_name": "e",
+            "job_user": "alice",
+            "state": state,
+            "submission_time": 0,
+            "start_time": 1000 if state == "Running" else 0,
+            "stop_time": 0,
+            "command": "/bin/sleep 600",
+            "message": "R=2,W=0:28:0,J=B,N=e,T=deploy (Karma=0.000,quota_ok)",
+        }
+
+    def _client_with_active(self, oar_settings, *rows, scheduled=None, moving=None):
+        """A client whose OAR API lists rows; moving: the rows of the list
+        of the jobs in transition, those of rows in these states by default."""
+        client = OarClient(oar_settings)
+        client._rest = AsyncMock()
+
+        async def get(path, headers=None):
+            if path.startswith("jobs/table.json"):
+                states = path.split("state=")[1].split("&")[0].split(",")
+                items = [r for r in rows if r["state"] in states]
+                if moving is not None and "Running" not in states:
+                    items = list(moving)
+                return json.dumps({"api_timestamp": 2000, "items": items})
+            if path.startswith("jobs/details.json"):
+                items = [
+                    {"id": i, "scheduled_start": start}
+                    for i, start in (scheduled or {}).items()
+                ]
+                return json.dumps({"api_timestamp": 2000, "items": items})
+            job_id = int(path.split("/")[1])
+            return json.dumps(
+                {**self._job(job_id, "Terminated"), "api_timestamp": 2000}
+            )
+
+        client._rest.get.side_effect = get
+        client._resources_by_id = {1: {"network_address": "m3-1.grenoble.iot-lab.info"}}
+        return client
+
+    def _paths(self, client):
+        return [c.args[0] for c in client._rest.get.call_args_list]
+
+    @pytest.mark.anyio
+    async def test_recent_job_details_shared_by_the_polls(self, oar_settings):
+        client = self._client_with_active(oar_settings, self._row(42), self._row(43))
+        first = await client.get_job_details(42, "alice", recent=True)
+        second = await client.get_job_details(43, "bob", recent=True)
+        assert (first.id, first.state, first.user) == (42, "Running", "alice")
+        assert (first.nb_nodes, first.nodes) == (2, None)
+        assert first.start_date == first.scheduled_date
+        assert second.id == 43
+        # two OAR API calls for both polls: the lists of the active jobs and
+        # of the jobs in transition
+        active, moving = self._paths(client)
+        assert active.startswith("jobs/table.json?state=Waiting,")
+        assert "Terminated" not in active
+        assert moving.startswith("jobs/table.json?state=toLaunch,Launching,")
+        assert "Running" not in moving
+
+    @pytest.mark.anyio
+    async def test_recent_waiting_job_scheduled_from_the_details(self, oar_settings):
+        client = self._client_with_active(
+            oar_settings,
+            self._row(42, "Waiting"),
+            self._row(43, "Waiting"),
+            scheduled={42: 5000, 43: 6000},
+        )
+        first = await client.get_job_details(42, "alice", recent=True)
+        second = await client.get_job_details(43, "alice", recent=True)
+        assert (first.state, first.nb_nodes) == ("Waiting", 0)
+        assert first.scheduled_date == _iso8601(5000)
+        assert second.scheduled_date == _iso8601(6000)
+        paths = self._paths(client)
+        assert len(paths) == 3
+        assert paths[2].startswith("jobs/details.json?state=Waiting,Hold,")
+
+    @pytest.mark.anyio
+    async def test_recent_waiting_job_unknown_asked_alone(self, oar_settings):
+        client = self._client_with_active(oar_settings, self._row(42, "Waiting"))
+        result = await client.get_job_details(42, "alice", recent=True)
+        assert result.state == "Terminated"
+        assert self._paths(client)[-1] == "jobs/42/details.json"
+
+    @pytest.mark.anyio
+    async def test_recent_started_job_without_resources_asked_alone(self, oar_settings):
+        row = {**self._row(42), "message": ""}
+        client = self._client_with_active(oar_settings, row)
+        result = await client.get_job_details(42, "alice", recent=True)
+        assert result.state == "Terminated"
+        assert self._paths(client)[-1] == "jobs/42/details.json"
+
+    @pytest.mark.anyio
+    async def test_recent_job_details_ended_job_asked_alone(self, oar_settings):
+        client = self._client_with_active(oar_settings, self._row(42))
+        result = await client.get_job_details(44, "alice", recent=True)
+        assert result.state == "Terminated"
+        assert self._paths(client)[-1] == "jobs/44/details.json"
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("state", ["Launching", "Finishing"])
+    async def test_recent_job_in_transition_from_its_list(self, oar_settings, state):
+        client = self._client_with_active(oar_settings, self._row(42, state))
+        result = await client.get_job_details(42, "alice", recent=True)
+        assert result.state == state
+        assert len(self._paths(client)) == 2
+
+    @pytest.mark.anyio
+    async def test_recent_job_ending_seen_before_the_active_list(
+        self, oar_settings
+    ):
+        client = self._client_with_active(
+            oar_settings, self._row(42), moving=[self._row(42, "Finishing")]
+        )
+        result = await client.get_job_details(42, "alice", recent=True)
+        assert result.state == "Finishing"
+
+    @pytest.mark.anyio
+    async def test_recent_job_out_of_transition_asked_alone(self, oar_settings):
+        client = self._client_with_active(
+            oar_settings, self._row(42, "Launching"), moving=[]
+        )
+        result = await client.get_job_details(42, "alice", recent=True)
+        assert result.state == "Terminated"
+        assert self._paths(client)[-1] == "jobs/42/details.json"
+
+    @pytest.mark.anyio
+    async def test_recent_transition_list_reloaded_sooner(
+        self, oar_settings, monkeypatch
+    ):
+        from app.clients import oar_client
+
+        clock = [100.0]
+        monkeypatch.setattr(oar_client.time, "monotonic", lambda: clock[0])
+        client = self._client_with_active(oar_settings, self._row(42))
+        await client.get_job_details(42, "alice", recent=True)
+        clock[0] += oar_client._TRANSITION_TTL_SECONDS
+        await client.get_job_details(42, "alice", recent=True)
+        assert ["Running" in p for p in self._paths(client)] == [True, False, False]
+
+    @pytest.mark.anyio
+    async def test_recent_job_details_reloaded_after_ttl(
+        self, oar_settings, monkeypatch
+    ):
+        from app.clients import oar_client
+
+        clock = [100.0]
+        monkeypatch.setattr(oar_client.time, "monotonic", lambda: clock[0])
+        client = self._client_with_active(oar_settings, self._row(42))
+        await client.get_job_details(42, "alice", recent=True)
+        clock[0] += oar_client._ACTIVE_JOBS_TTL_SECONDS
+        await client.get_job_details(42, "alice", recent=True)
+        # both lists loaded again
+        assert client._rest.get.call_count == 4
+
+    @pytest.mark.anyio
+    async def test_job_details_not_recent_always_asked(self, oar_settings):
+        client = self._client_with_active(oar_settings, self._job(42))
+        result = await client.get_job_details(42, "alice")
+        assert result.state == "Terminated"
+        assert client._rest.get.call_args.args[0] == "jobs/42/details.json"
+
     @pytest.mark.anyio
     async def test_get_job_details_error(self, oar_settings):
         client = OarClient(oar_settings)

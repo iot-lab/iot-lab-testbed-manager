@@ -429,6 +429,8 @@ class TestGetExperiment:
         _write_exp_file(svc_settings, "alice", 42, exp)
         result = await svc.get_experiment(42, "alice", admin=False)
         assert result["name"] == "myexp"
+        # the polled route: the shared details of the active jobs
+        oar.get_job_details.assert_awaited_once_with(42, "alice", recent=True)
 
     async def test_non_owner_raises_permission_error(self, svc, oar):
         oar.get_job_details.return_value = _make_job(user="bob")
@@ -470,6 +472,7 @@ class TestStopExperiment:
         oar.stop_job.return_value = {"id": 42}
         result = await svc.stop_experiment(42, "alice", admin=False)
         assert result["id"] == 42
+        oar.get_job_details.assert_awaited_once_with(42, "alice", recent=True)
 
     async def test_non_owner_raises_permission_error(self, svc, oar):
         oar.get_job_details.return_value = _make_job(user="bob")

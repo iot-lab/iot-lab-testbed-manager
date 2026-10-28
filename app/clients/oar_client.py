@@ -69,23 +69,58 @@ WHERE
 # worker process, kept _STATES_TTL_SECONDS
 _STATES_TTL_SECONDS = 10.0
 _states_cache: tuple[float, dict[str, str]] | None = None
-# One load at a time, the concurrent submissions waiting for it; per event
+# One load at a time, the concurrent requests waiting for it; per event
 # loop, as an asyncio lock is bound to its loop
 _states_locks: dict[int, asyncio.Lock] = {}
 
+# The active jobs for the state polls: (loaded at, (api_timestamp, {job id:
+# row of jobs/table})), per worker process. The table rows (one SQL query:
+# 0.2 s for 500 jobs) instead of the details (several queries per job: 10 s
+# for the same 500, the CPU of Postgres tripled; benchmarks of 2026-10-27)
+_ACTIVE_JOBS_TTL_SECONDS = 10.0
+_ACTIVE_STATES = (
+    "Waiting,Hold,toLaunch,toError,toAckReservation,Launching,Running,"
+    "Suspended,Resuming,Finishing"
+)
+# The jobs being launched or ended, in a list of their own kept 2 s: their
+# start and their end seen at once (not up to _ACTIVE_JOBS_TTL_SECONDS
+# late), at the cost of one light call per worker every 2 s. Their own
+# details at each poll instead: 7 times the OAR API calls and 3 times the
+# CPU of Postgres under S9 (benchmarks of 2026-10-27)
+_TRANSITION_TTL_SECONDS = 2.0
+_TRANSITION_STATES = ("toLaunch", "Launching", "Finishing", "Resuming", "toError")
+# Lists of jobs from jobs/table: {name: (loaded at, (api_timestamp, {job id:
+# row}))}, and their locks per event loop
+_tables: dict[str, tuple[float, tuple[int, dict[int, dict]]]] = {}
+_tables_locks: dict[str, dict[int, asyncio.Lock]] = {"active": {}, "transition": {}}
 
-def _states_lock() -> asyncio.Lock:
+# The scheduled start of the jobs not started yet, only in their details:
+# (loaded at, {job id: scheduled_start}), kept longer, an estimate anyway;
+# loaded again sooner for a job not in it, but not more often than every
+# _SCHEDULED_MIN_SECONDS
+_WAITING_STATES = ("Waiting", "Hold", "toAckReservation")
+_SCHEDULED_TTL_SECONDS = 60.0
+_SCHEDULED_MIN_SECONDS = 10.0
+_scheduled: tuple[float, dict[int, int]] | None = None
+_scheduled_locks: dict[int, asyncio.Lock] = {}
+# Resources asked by a job, in the message OAR gives it: "R=2,W=0:28:0,..."
+_RESOURCES_ASKED = re.compile(r"(?:^|,)R=(\d+)")
+
+
+def _loop_lock(locks: dict[int, asyncio.Lock]) -> asyncio.Lock:
     loop_id = id(asyncio.get_running_loop())
-    lock = _states_locks.get(loop_id)
+    lock = locks.get(loop_id)
     if lock is None:
-        lock = _states_locks[loop_id] = asyncio.Lock()
+        lock = locks[loop_id] = asyncio.Lock()
     return lock
 
 
 def reset_states_cache() -> None:
-    """Forget the node states (tests)."""
-    global _states_cache  # noqa: PLW0603
+    """Forget the node states and the active jobs (tests)."""
+    global _states_cache, _scheduled  # noqa: PLW0603
     _states_cache = None
+    _tables.clear()
+    _scheduled = None
 
 
 class OarException(Exception):
@@ -216,6 +251,39 @@ def _build_job_details(
         scheduled_date=_iso8601(int(item.get("scheduled_start") or 0)),
         effective_duration=effective_duration,
         submitted_duration=submitted_duration,
+    )
+
+
+def _job_from_row(row: dict, api_time: int, scheduled: int | None) -> JobDetails | None:
+    """JobDetails of a row of jobs/table, as _build_job_details gives for
+    the details of the job (nodes left unset); None when the row lacks what
+    it needs (the resources of a started job not in its message)."""
+    state = row.get("state") or ""
+    if state in _WAITING_STATES:
+        # no resources assigned yet: 0 nodes, as from the details
+        nb_nodes = 0
+        if scheduled is None:
+            return None
+    else:
+        asked = _RESOURCES_ASKED.search(row.get("message") or "")
+        if asked is None:
+            return None
+        nb_nodes = int(asked.group(1))
+        # started: the details give its start
+        scheduled = int(row.get("start_time") or 0)
+    item = {
+        "id": row.get("job_id") or row.get("id"),
+        "name": row.get("job_name"),
+        "owner": row.get("job_user"),
+        "state": state,
+        "submission_time": row.get("submission_time"),
+        "start_time": row.get("start_time"),
+        "stop_time": row.get("stop_time"),
+        "command": row.get("command"),
+        "scheduled_start": scheduled,
+    }
+    return _build_job_details(item, api_time, None).model_copy(
+        update={"nb_nodes": nb_nodes}
     )
 
 
@@ -394,8 +462,36 @@ class OarClient:
         return result
 
     async def get_job_details(
-        self, exp_id: int, user_login: str = "hardcoding"
+        self, exp_id: int, user_login: str = "hardcoding", recent: bool = False
     ) -> JobDetails:
+        """Details of a job. recent: from the list of the active jobs,
+        fetched by one OAR API call every few seconds (_ACTIVE_JOBS_TTL_SECONDS)
+        and shared by the requests of this worker, when the job is among them;
+        its nodes are then left unset (their count is given).
+
+        For the state polls of the clients (`iotlab-experiment wait` asks
+        every 5 s): one OAR API call per poll saturated the OAR API with
+        500 clients (benchmarks of 2026-10-27). A job being launched or
+        ended is taken from the list of those, more recent; a job not in the
+        lists (just submitted, ended, or out of a transition since) gets its
+        own call, so its start and its end are not late.
+        """
+        if recent:
+            api_time, rows = await self._get_active_jobs()
+            row = rows.get(exp_id)
+            if row is not None:
+                moving_time, moving = await self._get_transition_jobs()
+                if exp_id in moving:
+                    api_time, row = moving_time, moving[exp_id]
+                elif row.get("state") in _TRANSITION_STATES:
+                    row = None
+            if row is not None:
+                scheduled = None
+                if row.get("state") in _WAITING_STATES:
+                    scheduled = await self._get_scheduled_start(exp_id)
+                job = _job_from_row(row, api_time, scheduled)
+                if job is not None:
+                    return job
         try:
             raw = await self._rest.get(
                 f"jobs/{exp_id}/details.json",
@@ -408,6 +504,79 @@ class OarClient:
         api_time = int(data.get("api_timestamp") or 0)
         by_id = await self._get_resources_by_id()
         return _build_job_details(data, api_time, by_id)
+
+    async def _get_active_jobs(self) -> tuple[int, dict[int, dict]]:
+        """(api_timestamp, {job id: row of jobs/table}) of the active jobs,
+        kept _ACTIVE_JOBS_TTL_SECONDS per worker, one load at a time."""
+        return await self._get_table("active", _ACTIVE_STATES, _ACTIVE_JOBS_TTL_SECONDS)
+
+    async def _get_transition_jobs(self) -> tuple[int, dict[int, dict]]:
+        """The same for the jobs being launched or ended, kept
+        _TRANSITION_TTL_SECONDS."""
+        return await self._get_table(
+            "transition", ",".join(_TRANSITION_STATES), _TRANSITION_TTL_SECONDS
+        )
+
+    async def _get_table(
+        self, name: str, states: str, ttl: float
+    ) -> tuple[int, dict[int, dict]]:
+        """(api_timestamp, {job id: row of jobs/table}) of the jobs in these
+        states, kept ttl seconds per worker under name, one load at a time."""
+        now = time.monotonic()
+        kept = _tables.get(name)
+        if kept and now - kept[0] < ttl:
+            return kept[1]
+        async with _loop_lock(_tables_locks[name]):
+            kept = _tables.get(name)
+            if kept and now - kept[0] < ttl:
+                return kept[1]
+            path = f"jobs/table.json?state={states}&offset=0&limit={_OAR_LIMIT}"
+            try:
+                data = json.loads(await self._rest.get(path))
+            except (RestClientError, json.JSONDecodeError) as exc:
+                raise OarException("Get OAR jobs list error") from exc
+            jobs = {
+                int(item["id"]): item
+                for item in data.get("items") or []
+                if item.get("id") is not None
+            }
+            table = (int(data.get("api_timestamp") or 0), jobs)
+            _tables[name] = (time.monotonic(), table)
+            return table
+
+    async def _get_scheduled_start(self, exp_id: int) -> int | None:
+        """Scheduled start of a job not started yet, from the details of all
+        of them, kept _SCHEDULED_TTL_SECONDS per worker; None when the job
+        is not there (submitted since the last load)."""
+        global _scheduled  # noqa: PLW0603 - shared by the OarClient instances
+
+        def known(now: float) -> bool:
+            if not _scheduled:
+                return False
+            age = now - _scheduled[0]
+            return age < _SCHEDULED_MIN_SECONDS or (
+                age < _SCHEDULED_TTL_SECONDS and exp_id in _scheduled[1]
+            )
+
+        now = time.monotonic()
+        if known(now):
+            return _scheduled[1].get(exp_id)
+        async with _loop_lock(_scheduled_locks):
+            if known(now):
+                return _scheduled[1].get(exp_id)
+            states = ",".join(_WAITING_STATES)
+            path = f"jobs/details.json?state={states}&offset=0&limit={_OAR_LIMIT}"
+            try:
+                data = json.loads(await self._rest.get(path))
+            except (RestClientError, json.JSONDecodeError) as exc:
+                raise OarException("Get OAR jobs details error") from exc
+            starts = {
+                int(item["id"]): int(item.get("scheduled_start") or 0)
+                for item in data.get("items") or []
+                if item.get("id") is not None
+            }
+            _scheduled = (time.monotonic(), starts)
+            return starts.get(exp_id)
 
     async def get_jobs_details(
         self,
@@ -515,7 +684,7 @@ class OarClient:
         now = time.monotonic()
         if _states_cache and now - _states_cache[0] < _STATES_TTL_SECONDS:
             return _states_cache[1]
-        async with _states_lock():
+        async with _loop_lock(_states_locks):
             if _states_cache and now - _states_cache[0] < _STATES_TTL_SECONDS:
                 return _states_cache[1]
             try:

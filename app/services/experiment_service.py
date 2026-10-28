@@ -410,7 +410,8 @@ class ExperimentService:
         return _exp_dir(self._settings, user_login, exp_id)
 
     async def get_experiment(self, exp_id: int, user_login: str, admin: bool) -> dict:
-        job = await self._oar.get_job_details(exp_id, user_login)
+        # the route the clients poll: the shared details of the active jobs
+        job = await self._oar.get_job_details(exp_id, user_login, recent=True)
         owner = job.user if admin else user_login
         if not admin and owner != job.user:
             raise PermissionError(f"User `{user_login}` is not authorized.")
@@ -437,7 +438,9 @@ class ExperimentService:
         return _read_wstoken(self._exp_dir(owner, exp_id))
 
     async def stop_experiment(self, exp_id: int, user_login: str, admin: bool) -> dict:
-        job = await self._oar.get_job_details(exp_id, user_login)
+        # owner and state from the details of the active jobs: a burst of
+        # deletions makes one OAR API call each, the DELETE, instead of two
+        job = await self._oar.get_job_details(exp_id, user_login, recent=True)
         if not admin and user_login != job.user:
             raise PermissionError(f"User `{user_login}` is not authorized.")
         if job.state not in ("Running", "Waiting", "Launching"):
