@@ -6,6 +6,8 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any, Generic, TypeVar
 
+import orjson
+
 from app.clients.postgres_client import PostgresClient
 from app.clients.rest_client import RestClient, RestClientError
 from app.core.config import Settings
@@ -387,7 +389,7 @@ class OarClient:
                 json.dumps(body),
                 headers={"X_REMOTE_IDENT": user_login},
             )
-            data = json.loads(raw)
+            data = orjson.loads(raw)
             return {"id": int(data["id"])}
         except RestClientError as exc:
             raise _submission_error(exc.body) from exc
@@ -400,7 +402,7 @@ class OarClient:
                 f"jobs/{exp_id}.json",
                 headers={"X_REMOTE_IDENT": user_login},
             )
-            data = json.loads(raw)
+            data = orjson.loads(raw)
             return {"id": int(data["id"]), "status": data["status"]}
         except (RestClientError, KeyError, ValueError, json.JSONDecodeError) as exc:
             raise OarException("OAR stop job error") from exc
@@ -408,7 +410,7 @@ class OarClient:
     async def _fetch_resources_properties(self) -> dict[int, dict[str, str]]:
         try:
             raw = await self._rest.get(f"resources/full.json?limit={_OAR_LIMIT}")
-            data = json.loads(raw)
+            data = orjson.loads(raw)
         except (RestClientError, json.JSONDecodeError) as exc:
             raise OarException("OAR get resources properties error") from exc
 
@@ -447,7 +449,7 @@ class OarClient:
     async def get_cluster_size(self, user_login: str) -> list[int]:
         try:
             raw = await self._rest.get("resources/full.json?limit=1")
-            data = json.loads(raw)
+            data = orjson.loads(raw)
             item = data["items"][0]
             sizes = []
             for key in item:
@@ -474,7 +476,7 @@ class OarClient:
                 path = f"jobs.json?state={states}&limit=1"
             try:
                 raw = await self._rest.get(path)
-                data = json.loads(raw)
+                data = orjson.loads(raw)
                 if user_login:
                     result[key] = len(data.get("items", []))
                 else:
@@ -523,7 +525,7 @@ class OarClient:
                 f"jobs/{exp_id}/details.json",
                 headers={"X_REMOTE_IDENT": user_login},
             )
-            data = json.loads(raw)
+            data = orjson.loads(raw)
         except (RestClientError, json.JSONDecodeError) as exc:
             raise OarException("Get OAR job details error") from exc
 
@@ -540,7 +542,7 @@ class OarClient:
         async def load() -> tuple[int, dict[int, dict]]:
             path = f"jobs/table.json?state={states}&offset=0&limit={_OAR_LIMIT}"
             try:
-                data = json.loads(await self._rest.get(path))
+                data = orjson.loads(await self._rest.get(path))
             except (RestClientError, json.JSONDecodeError) as exc:
                 raise OarException("Get OAR jobs list error") from exc
             jobs = {
@@ -566,7 +568,7 @@ class OarClient:
             states = ",".join(_WAITING_STATES)
             path = f"jobs/details.json?state={states}&offset=0&limit={_OAR_LIMIT}"
             try:
-                data = json.loads(await self._rest.get(path))
+                data = orjson.loads(await self._rest.get(path))
             except (RestClientError, json.JSONDecodeError) as exc:
                 raise OarException("Get OAR jobs details error") from exc
             return {
@@ -590,7 +592,7 @@ class OarClient:
             path += f"&user={user_login}"
         try:
             raw = await self._rest.get(path)
-            data = json.loads(raw)
+            data = orjson.loads(raw)
         except (RestClientError, json.JSONDecodeError) as exc:
             raise OarException("Get OAR jobs details error") from exc
 
@@ -611,7 +613,7 @@ class OarClient:
         busy = await self._get_busy_resources()
         try:
             raw = await self._rest.get(f"resources/full.json?limit={_OAR_LIMIT}")
-            data = json.loads(raw)
+            data = orjson.loads(raw)
         except (RestClientError, json.JSONDecodeError) as exc:
             raise OarException("Get OAR resources error") from exc
 
@@ -683,7 +685,7 @@ class OarClient:
         async def load() -> dict[str, str]:
             try:
                 raw = await self._rest.get(f"resources/full.json?limit={_OAR_LIMIT}")
-                data = json.loads(raw)
+                data = orjson.loads(raw)
             except (RestClientError, json.JSONDecodeError) as exc:
                 raise OarException("Get OAR resources error") from exc
             return {

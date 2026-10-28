@@ -14,7 +14,8 @@ RUN pip install --no-cache-dir hatchling && \
         asyncpg \
         python-multipart \
         aiosmtplib \
-        jinja2
+        jinja2 \
+        orjson
 
 
 FROM python:3.12-slim
