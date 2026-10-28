@@ -1,4 +1,7 @@
+import queue
 import re
+import threading
+import time
 import unicodedata
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -43,6 +46,62 @@ LDAP_UNAVAILABLE_ERRORS = (
 )
 
 
+# Admin connections kept bound between requests, by LDAP host and bind DN:
+# a connection per request cost a DNS lookup, a TCP connection and a bind,
+# a quarter of the testbed manager CPU under load. A connection is used by
+# one thread at a time (ldap3 connections are not thread safe).
+POOL_SIZE = 8
+# A connection idle for longer is checked (one round trip) before use: the
+# server may have closed it (LDAP restart)
+IDLE_CHECK = 10.0
+_pools: dict[tuple[str, str], queue.LifoQueue[tuple[Connection, float]]] = {}
+# Servers by host: ldap3 keeps the resolved address of a server for 5 min
+_servers: dict[str, Server] = {}
+_lock = threading.Lock()
+
+
+def _server(host: str) -> Server:
+    with _lock:
+        server = _servers.get(host)
+        if server is None:
+            server = Server(host, get_info=ldap3.NONE)
+            _servers[host] = server
+        return server
+
+
+def _pool(host: str, dn: str) -> queue.LifoQueue[tuple[Connection, float]]:
+    with _lock:
+        return _pools.setdefault((host, dn), queue.LifoQueue())
+
+
+def _alive(conn: Connection, idle: float) -> bool:
+    if idle < IDLE_CHECK:
+        return True
+    try:
+        conn.extend.standard.who_am_i()
+    except ldap3.core.exceptions.LDAPException:
+        return False
+    return not conn.closed
+
+
+def clear_pools() -> None:
+    """Close the kept connections and forget the servers."""
+    with _lock:
+        pools = list(_pools.values())
+        _pools.clear()
+        _servers.clear()
+    for pool in pools:
+        while True:
+            try:
+                conn, _ = pool.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                conn.unbind()
+            except ldap3.core.exceptions.LDAPException:
+                pass
+
+
 class LdapClient:
     def __init__(self, settings: Settings | None = None) -> None:
         self._s = settings or get_settings()
@@ -53,18 +112,39 @@ class LdapClient:
 
     @contextmanager
     def _conn(self) -> Generator[Connection, None, None]:
-        """Yield an authenticated admin connection; always unbind on exit."""
-        server = Server(self._s.ldap_host, get_info=ldap3.NONE)
-        conn = Connection(
-            server,
-            user=self._s.ldap_user_web_dn,
-            password=self._s.ldap_user_web_password,
-            auto_bind=True,
-        )
+        """Yield an authenticated admin connection, kept from a previous
+        request or new; kept again on exit, closed after an LDAP error."""
+        pool = _pool(self._s.ldap_host, self._s.ldap_user_web_dn)
+        conn = None
+        while conn is None:
+            try:
+                kept, last_used = pool.get_nowait()
+            except queue.Empty:
+                conn = Connection(
+                    _server(self._s.ldap_host),
+                    user=self._s.ldap_user_web_dn,
+                    password=self._s.ldap_user_web_password,
+                    auto_bind=True,
+                )
+                break
+            if _alive(kept, time.monotonic() - last_used):
+                conn = kept
+            else:
+                try:
+                    kept.unbind()
+                except ldap3.core.exceptions.LDAPException:
+                    pass
         try:
             yield conn
-        finally:
+        except ldap3.core.exceptions.LDAPException:
             conn.unbind()
+            raise
+        finally:
+            if not conn.closed:
+                if pool.qsize() < POOL_SIZE:
+                    pool.put((conn, time.monotonic()))
+                else:
+                    conn.unbind()
 
     # ------------------------------------------------------------------
     # Static helpers
@@ -99,7 +179,7 @@ class LdapClient:
         if not login or not password:
             raise LdapException(f"Authentication failed for {login}")
         dn = f"uid={login},{self._s.ldap_people_dn}"
-        server = Server(self._s.ldap_host, get_info=ldap3.NONE)
+        server = _server(self._s.ldap_host)
         conn = Connection(server, user=dn, password=password, auto_bind=False)
         try:
             bound = conn.bind()

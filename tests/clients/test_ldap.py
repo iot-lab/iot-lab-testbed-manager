@@ -615,10 +615,10 @@ class TestLdapClientSshKeys:
 
 class TestLdapClientConn:
     def test_conn_context_manager(self, ldap_settings):
-        """_conn body: creates Server+Connection, yields, unbinds."""
+        """_conn body: creates Server+Connection, yields, keeps it bound."""
         client = LdapClient(ldap_settings)
         mock_conn = MagicMock()
-        mock_conn.unbind = MagicMock()
+        mock_conn.closed = False
 
         with (
             patch("app.clients.ldap_client.Server"),
@@ -626,7 +626,7 @@ class TestLdapClientConn:
         ):
             with client._conn() as conn:
                 assert conn is mock_conn
-        mock_conn.unbind.assert_called_once()
+        mock_conn.unbind.assert_not_called()
 
 
 class TestLdapClientGetUserByEmail:
@@ -1347,3 +1347,129 @@ class TestLdapClientResetPassword:
             mock_ctx.return_value.__exit__ = MagicMock(return_value=False)
             with pytest.raises(LdapException, match="Failed to reset password"):
                 client.reset_password(User(email="alice@example.com"))
+
+
+class TestConnectionPool:
+    def _conn(self) -> MagicMock:
+        conn = MagicMock()
+        conn.closed = False
+        return conn
+
+    def test_admin_connection_kept_between_requests(self, ldap_settings):
+        conn = self._conn()
+        with (
+            patch("app.clients.ldap_client.Server") as server,
+            patch("app.clients.ldap_client.Connection", return_value=conn) as new,
+        ):
+            client = LdapClient(ldap_settings)
+            with client._conn() as first:
+                pass
+            with LdapClient(ldap_settings)._conn() as second:
+                pass
+        assert first is second is conn
+        new.assert_called_once()
+        server.assert_called_once()
+        conn.unbind.assert_not_called()
+
+    def test_connection_closed_after_ldap_error(self, ldap_settings):
+        import ldap3.core.exceptions
+
+        first_conn, second_conn = self._conn(), self._conn()
+        first_conn.unbind.side_effect = lambda: setattr(first_conn, "closed", True)
+        with (
+            patch("app.clients.ldap_client.Server"),
+            patch(
+                "app.clients.ldap_client.Connection",
+                side_effect=[first_conn, second_conn],
+            ),
+        ):
+            client = LdapClient(ldap_settings)
+            with pytest.raises(ldap3.core.exceptions.LDAPSocketReceiveError):
+                with client._conn():
+                    raise ldap3.core.exceptions.LDAPSocketReceiveError("reset")
+            with client._conn() as conn:
+                pass
+        first_conn.unbind.assert_called_once()
+        assert conn is second_conn
+
+    def test_connection_kept_after_application_error(self, ldap_settings):
+        conn = self._conn()
+        with (
+            patch("app.clients.ldap_client.Server"),
+            patch("app.clients.ldap_client.Connection", return_value=conn) as new,
+        ):
+            client = LdapClient(ldap_settings)
+            with pytest.raises(LdapException):
+                with client._conn():
+                    raise LdapException("User bob not found")
+            with client._conn():
+                pass
+        new.assert_called_once()
+
+    def test_pool_size_bounded(self, ldap_settings):
+        from app.clients.ldap_client import POOL_SIZE
+
+        conns = [self._conn() for _ in range(POOL_SIZE + 1)]
+        with (
+            patch("app.clients.ldap_client.Server"),
+            patch("app.clients.ldap_client.Connection", side_effect=conns),
+        ):
+            client = LdapClient(ldap_settings)
+            managers = [client._conn() for _ in conns]
+            for manager in managers:
+                manager.__enter__()
+            for manager in managers:
+                manager.__exit__(None, None, None)
+        assert sum(c.unbind.called for c in conns) == 1
+
+    def test_idle_connection_checked_and_kept(self, ldap_settings, monkeypatch):
+        monkeypatch.setattr("app.clients.ldap_client.IDLE_CHECK", 0.0)
+        conn = self._conn()
+        with (
+            patch("app.clients.ldap_client.Server"),
+            patch("app.clients.ldap_client.Connection", return_value=conn) as new,
+        ):
+            client = LdapClient(ldap_settings)
+            with client._conn():
+                pass
+            with client._conn() as second:
+                pass
+        conn.extend.standard.who_am_i.assert_called_once()
+        assert second is conn
+        new.assert_called_once()
+
+    def test_idle_connection_closed_by_server_replaced(
+        self, ldap_settings, monkeypatch
+    ):
+        import ldap3.core.exceptions
+
+        monkeypatch.setattr("app.clients.ldap_client.IDLE_CHECK", 0.0)
+        dead, fresh = self._conn(), self._conn()
+        dead.extend.standard.who_am_i.side_effect = (
+            ldap3.core.exceptions.LDAPSessionTerminatedByServerError("closed")
+        )
+        with (
+            patch("app.clients.ldap_client.Server"),
+            patch("app.clients.ldap_client.Connection", side_effect=[dead, fresh]),
+        ):
+            client = LdapClient(ldap_settings)
+            with client._conn():
+                pass
+            with client._conn() as conn:
+                pass
+        assert conn is fresh
+        dead.unbind.assert_called_once()
+
+    def test_unreachable_server_fails_at_once(self, ldap_settings):
+        import ldap3.core.exceptions
+
+        with (
+            patch("app.clients.ldap_client.Server"),
+            patch(
+                "app.clients.ldap_client.Connection",
+                side_effect=ldap3.core.exceptions.LDAPSocketOpenError("refused"),
+            ),
+        ):
+            with pytest.raises(ldap3.core.exceptions.LDAPSocketOpenError):
+                with LdapClient(ldap_settings)._conn():
+                    pass

@@ -39,3 +39,14 @@ def _reset_auth_cache():
     get_auth_cache().clear()
     yield
     get_auth_cache().clear()
+
+
+@pytest.fixture(autouse=True)
+def _reset_ldap_pools():
+    """Close the LDAP connections kept by the process between tests: a
+    connection mocked in one test must never serve another."""
+    from app.clients.ldap_client import clear_pools
+
+    clear_pools()
+    yield
+    clear_pools()
