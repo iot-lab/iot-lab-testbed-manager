@@ -17,6 +17,7 @@ import hashlib
 import os
 import threading
 import time
+from functools import lru_cache
 from typing import Generic, TypeVar
 
 from app.core.config import get_settings
@@ -56,16 +57,13 @@ class _TtlCache(Generic[T]):
     def put(self, key: tuple, value: T) -> None:
         if self._ttl <= 0:
             return
-        now = time.monotonic()
         with self._lock:
+            # Put after a miss only: the entries are in the order of their
+            # time, the first one the oldest
+            self._data.pop(key, None)
             if len(self._data) >= self._max:
-                # Drop the expired entries, then the oldest ones if still full
-                self._data = {
-                    k: v for k, v in self._data.items() if now - v[0] < self._ttl
-                }
-                while len(self._data) >= self._max:
-                    del self._data[next(iter(self._data))]
-            self._data[key] = (now, value)
+                del self._data[next(iter(self._data))]
+            self._data[key] = (time.monotonic(), value)
 
     def clear(self) -> None:
         with self._lock:
@@ -102,15 +100,7 @@ class AuthCache:
         self._admins.clear()
 
 
-_cache: AuthCache | None = None
-_cache_lock = threading.Lock()
-
-
+@lru_cache
 def get_auth_cache() -> AuthCache:
     """The cache of this process, its TTL from the settings."""
-    global _cache  # noqa: PLW0603 - one cache per process
-    if _cache is None:
-        with _cache_lock:
-            if _cache is None:
-                _cache = AuthCache(get_settings().auth_cache_seconds)
-    return _cache
+    return AuthCache(get_settings().auth_cache_seconds)

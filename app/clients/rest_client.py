@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import nullcontext
 from urllib.parse import urlencode
 
 import httpx
@@ -116,10 +117,7 @@ class RestClient:
         self._max_requests = max_requests
 
     async def _send(self, method: str, url: str, **kwargs) -> httpx.Response:
-        slot = _slot(self._base, self._max_requests)
-        if slot is None:
-            return await _get_client().request(method, url, **kwargs)
-        async with slot:
+        async with _slot(self._base, self._max_requests) or nullcontext():
             return await _get_client().request(method, url, **kwargs)
 
     async def get(self, path: str, headers: dict | None = None) -> str:
