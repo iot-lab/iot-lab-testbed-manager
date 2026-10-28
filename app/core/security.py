@@ -9,6 +9,7 @@ from app.clients.ldap_client import (
     LdapException,
     LdapUnavailableError,
 )
+from app.core.auth_cache import get_auth_cache
 from app.core.deps import get_ldap_client
 from app.schemas.user import User
 
@@ -41,10 +42,14 @@ def get_current_user(
             headers={"WWW-Authenticate": "Basic"},
         )
 
+    cache = get_auth_cache()
+    cached = cache.get_user(login, password)
+    if cached is not None:
+        return cached
     try:
         resolved = ldap_client.resolve_login(login)
         ldap_client.bind_user(resolved, password)
-        return ldap_client.get_user(resolved)
+        user = ldap_client.get_user(resolved)
     except (LdapUnavailableError, *LDAP_UNAVAILABLE_ERRORS) as exc:
         raise _ldap_unavailable(login, exc) from exc
     except LdapException as exc:
@@ -54,6 +59,19 @@ def get_current_user(
             detail="Invalid credentials",
             headers={"WWW-Authenticate": "Basic"},
         )
+    cache.put_user(login, password, user)
+    return user
+
+
+def _is_admin(ldap_client: LdapClient, login: str) -> bool:
+    """Admin group membership, cached like the authentication."""
+    cache = get_auth_cache()
+    cached = cache.get_admin(login)
+    if cached is not None:
+        return cached
+    is_admin = ldap_client.is_user_admin(login)
+    cache.put_admin(login, is_admin)
+    return is_admin
 
 
 def get_admin_user(
@@ -61,7 +79,7 @@ def get_admin_user(
     ldap_client: LdapClient = Depends(get_ldap_client),
 ) -> User:
     try:
-        if not ldap_client.is_user_admin(current_user.login or ""):
+        if not _is_admin(ldap_client, current_user.login or ""):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Admin role required",
@@ -88,7 +106,7 @@ def is_current_user_admin(
     to the service). Never raises: an LDAP failure means "not admin".
     """
     try:
-        return ldap_client.is_user_admin(current_user.login or "")
+        return _is_admin(ldap_client, current_user.login or "")
     except Exception:  # noqa: BLE001 - degrade to a regular user on LDAP errors
         logger.warning("Admin lookup failed for %s", current_user.login, exc_info=True)
         return False

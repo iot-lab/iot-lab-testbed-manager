@@ -24,6 +24,11 @@ class Settings(BaseSettings):
     # How often the cached testbed inventory (node properties) is refreshed.
     node_cache_ttl_seconds: int = 600
 
+    # How long a successful authentication (and an admin check) is reused
+    # without asking LDAP again, seconds; 0 disables it. A changed password
+    # or a deactivated account takes effect after at most this time.
+    auth_cache_seconds: int = 30
+
     # Hour of day (local time) for the nightly background jobs. Set
     # statistics_hour to a negative value to disable the statistics task.
     statistics_hour: int = 4

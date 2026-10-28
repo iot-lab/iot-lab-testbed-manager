@@ -25,3 +25,14 @@ def _reset_node_cache():
     get_node_cache().invalidate()
     yield
     get_node_cache().invalidate()
+
+
+@pytest.fixture(autouse=True)
+def _reset_auth_cache():
+    """Clear the process-wide authentication cache between tests, so that a
+    user authenticated by one test is not by the next."""
+    from app.core.auth_cache import get_auth_cache
+
+    get_auth_cache().clear()
+    yield
+    get_auth_cache().clear()
