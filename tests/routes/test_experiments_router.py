@@ -69,6 +69,23 @@ class TestErrHelper:
         r = as_user.get("/experiments/42")
         assert r.status_code == 403
 
+    def test_admission_refused_yields_403(self, as_user):
+        """A submission refused by an admission rule of OAR is the user's
+        limit, not a server error."""
+        from app.clients.oar_client import AdmissionRefused
+
+        svc = AsyncMock()
+        svc.submit_experiment.side_effect = AdmissionRefused(
+            "Error: you cannot have more than 2 waiting advance reservations."
+        )
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.post(
+            "/experiments",
+            files={"experiment.json": ("experiment.json", b"{}", "application/json")},
+        )
+        assert r.status_code == 403
+        assert "2 waiting advance reservations" in r.text
+
     def test_value_error_yields_400(self, as_user):
         svc = AsyncMock()
         svc.get_experiment.side_effect = ValueError("bad id")

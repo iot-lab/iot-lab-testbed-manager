@@ -67,6 +67,11 @@ class OarException(Exception):
     pass
 
 
+class AdmissionRefused(OarException):
+    """A submission refused by an admission rule of OAR (a limit of the
+    user, not an error of the testbed)."""
+
+
 class NodeException(Exception):
     pass
 
@@ -84,6 +89,14 @@ def _parse_oar_error(message: str) -> str:
         end = message.index("Cmd:") if "Cmd:" in message else len(message)
         return message[start:end].replace("\\n", "").strip()
     return message
+
+
+def _submission_error(message: str) -> OarException:
+    """The exception of a refused submission: AdmissionRefused when an
+    admission rule refused it."""
+    if "[ADMISSION RULE]" in message:
+        return AdmissionRefused(_parse_oar_error(message))
+    return OarException(_parse_oar_error(message))
 
 
 def _format_reservation(reservation: int | str) -> str:
@@ -260,7 +273,7 @@ class OarClient:
             data = json.loads(raw)
             return {"id": int(data["id"])}
         except RestClientError as exc:
-            raise OarException(_parse_oar_error(exc.body)) from exc
+            raise _submission_error(exc.body) from exc
         except (KeyError, ValueError, json.JSONDecodeError) as exc:
             raise OarException(_parse_oar_error(str(exc))) from exc
 

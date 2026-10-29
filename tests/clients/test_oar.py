@@ -245,6 +245,49 @@ class TestOarClient:
             await client.submit_job(exp, "alice")
 
     @pytest.mark.anyio
+    async def test_submit_job_admission_rule_refusal(self, oar_settings):
+        """A refusal of an admission rule is AdmissionRefused, with the
+        reason of the rule only."""
+        from app.clients.oar_client import AdmissionRefused
+        from app.schemas.experiment import PhysicalNodesExperiment
+
+        client = OarClient(oar_settings)
+        client._rest = AsyncMock()
+        client._rest.post.side_effect = RestClientError(
+            "POST http://oar/jobs -> 400 Bad Request",
+            status_code=400,
+            body="[ADMISSION RULE] Error: you cannot have more than 2 waiting "
+            "advance reservations.\\n Cmd: oarsub",
+        )
+        exp = MagicMock(spec=PhysicalNodesExperiment)
+        exp.duration = 5
+        exp.name = None
+        exp.reservation = None
+        exp.get_nodes_string.return_value = "n"
+        with pytest.raises(
+            AdmissionRefused,
+            match="^Error: you cannot have more than 2 waiting advance reservations.$",
+        ):
+            await client.submit_job(exp, "alice")
+
+    @pytest.mark.anyio
+    async def test_submit_job_other_error_not_a_refusal(self, oar_settings):
+        from app.clients.oar_client import AdmissionRefused
+        from app.schemas.experiment import PhysicalNodesExperiment
+
+        client = OarClient(oar_settings)
+        client._rest = AsyncMock()
+        client._rest.post.side_effect = RestClientError("down", body="Bad gateway")
+        exp = MagicMock(spec=PhysicalNodesExperiment)
+        exp.duration = 5
+        exp.name = None
+        exp.reservation = None
+        exp.get_nodes_string.return_value = "n"
+        with pytest.raises(OarException) as info:
+            await client.submit_job(exp, "alice")
+        assert not isinstance(info.value, AdmissionRefused)
+
+    @pytest.mark.anyio
     async def test_stop_job_success(self, oar_settings):
         client = OarClient(oar_settings)
         client._rest = AsyncMock()

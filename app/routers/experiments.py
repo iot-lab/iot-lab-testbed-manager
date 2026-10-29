@@ -7,6 +7,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.clients.oar_client import AdmissionRefused
 from app.core.deps import (
     get_experiment_service,
     get_experiments_service,
@@ -44,7 +45,7 @@ _NODE_COMMAND_ALIASES = {"flash-idle": "update-idle"}
 def _err(exc: Exception) -> HTTPException:
     if isinstance(exc, StarletteHTTPException):
         return exc
-    if isinstance(exc, PermissionError):
+    if isinstance(exc, (PermissionError, AdmissionRefused)):
         return HTTPException(status.HTTP_403_FORBIDDEN, detail=error_detail(exc))
     if isinstance(exc, (ValueError, IndexError)):
         return HTTPException(status.HTTP_400_BAD_REQUEST, detail=error_detail(exc))
