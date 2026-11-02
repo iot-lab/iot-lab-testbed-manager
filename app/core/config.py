@@ -78,6 +78,14 @@ class Settings(BaseSettings):
     # deactivated users), disabled when empty
     streaming_admin_url: str = ""
     streaming_admin_token: str = ""
+    # Destinations of the streamed measures of each user, a file in the
+    # user directory of experiments_home_path. Their secrets are encrypted
+    # with streaming_secret_key (Fernet key, cryptography.fernet); without
+    # it, destinations with a secret are refused.
+    streaming_destinations_file: str = ".streaming-destinations.json"
+    streaming_secret_key: str = ""
+    # Nodes streaming their measures in one experiment, at most
+    streaming_max_nodes: int = 50
 
     # Site managers — comma-separated "site:url" pairs
     # e.g. SITEMANAGER_URLS=grenoble:http://grenoble.iot-lab.info:8080/eh,paris:http://...

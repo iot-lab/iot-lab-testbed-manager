@@ -10,6 +10,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.clients.ldap_client import LdapClient
 from app.clients.oar_client import AdmissionRefused
 from app.core.deps import (
+    get_destinations_service,
     get_experiment_service,
     get_experiments_service,
     get_ldap_client,
@@ -20,6 +21,7 @@ from app.core.forms import read_form
 from app.core.security import get_admin_user, get_current_user, is_current_user_admin
 from app.schemas.experiment import StreamingAccess
 from app.schemas.user import User
+from app.services.destinations_service import DestinationsService
 from app.services.experiment_service import ExperimentService
 from app.services.experiments_service import ExperimentsService
 from app.services.nodes_service import NodesService
@@ -241,13 +243,17 @@ async def get_experiment_streaming_access(
     _admin_user: User = Depends(get_admin_user),
     service: ExperimentService = Depends(get_experiment_service),
     ldap_client: LdapClient = Depends(get_ldap_client),
+    destinations: DestinationsService = Depends(get_destinations_service),
 ):
-    """Experiment token, owner and tenant, for the ingest proxy of the
-    streamed measures (admin only)"""
+    """Experiment token, owner, tenant and destinations of the owner, for
+    the ingest proxy of the streamed measures (admin only)"""
     try:
         token, owner = await service.get_experiment_streaming_token(id)
         return StreamingAccess(
-            token=token, owner=owner, account_id=ldap_client.get_uid_number(owner)
+            token=token,
+            owner=owner,
+            account_id=ldap_client.get_uid_number(owner),
+            destinations=destinations.get_destinations_access(owner),
         )
     except Exception as exc:
         raise _err(exc)

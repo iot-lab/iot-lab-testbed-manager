@@ -391,6 +391,9 @@ def svc_settings(tmp_path):
     s.experiments_home_path = str(tmp_path)
     s.firmware_max_size_mb = 16
     s.site_manager_map = {"grenoble": "http://grenoble.iot-lab.info"}
+    s.experiments_profiles_path = "profiles"
+    s.streaming_destinations_file = ".streaming-destinations.json"
+    s.streaming_max_nodes = 2
     return s
 
 
@@ -585,6 +588,93 @@ class TestSubmitExperiment:
             exp.model_dump_json().encode(), {}, {}, "alice"
         )
         assert result == {"id": 99}
+
+    @staticmethod
+    def _streaming_profile(name: str, destinations: list[str] | None = None):
+        from app.schemas.profile import M3Profile, ProfileEvents, ProfileStreaming
+
+        return M3Profile(
+            profilename=name,
+            outputs=["streaming"],
+            streaming=ProfileStreaming(period=10, destinations=destinations),
+            events=ProfileEvents(gpios=["gpio1"]),
+        )
+
+    async def test_streaming_nodes_limit(self, svc, oar, svc_settings):
+        from app.schemas.experiment import ProfileAssociation
+
+        nodes = [f"m3-{i}.grenoble.iot-lab.info" for i in (1, 2, 3)]
+        oar.check_job_resources_state.return_value = None
+        oar.get_nodes_properties_by_na.return_value = {
+            n: {"site": "grenoble", "archi": "m3:at86rf231"} for n in nodes
+        }
+        oar.submit_job.return_value = {"id": 99}
+        svc._profiles.save_profile(self._streaming_profile("stream"), "alice")
+
+        def exp(streaming_nodes):
+            return PhysicalNodesExperiment(
+                name="myexp",
+                duration=60,
+                nodes=nodes,
+                profileassociations=[
+                    ProfileAssociation(profilename="stream", nodes=streaming_nodes)
+                ],
+            )
+
+        # at most 2 streaming nodes (svc_settings)
+        with pytest.raises(ValueError, match="3 nodes stream their measures"):
+            await svc.submit_experiment(
+                exp(nodes).model_dump_json().encode(), {}, {}, "alice"
+            )
+        oar.submit_job.assert_not_called()
+        result = await svc.submit_experiment(
+            exp(nodes[:2]).model_dump_json().encode(), {}, {}, "alice"
+        )
+        assert result == {"id": 99}
+
+    async def test_streaming_nodes_limit_alias(self, svc, oar, svc_settings):
+        from app.schemas.experiment import (
+            AliasNodesExperiment,
+            ProfileAssociation,
+        )
+        from app.schemas.node import AliasNodes, AliasProperties
+
+        oar.get_nodes_properties_by_na.return_value = {}
+        exp = AliasNodesExperiment(
+            name="myexp",
+            duration=60,
+            nodes=[
+                AliasNodes(
+                    alias="1",
+                    nbnodes=3,
+                    properties=AliasProperties(archi="m3:at86rf231", site="grenoble"),
+                )
+            ],
+            profileassociations=[ProfileAssociation(profilename="stream", nodes=["1"])],
+            profiles={"stream": self._streaming_profile("stream")},
+        )
+        with pytest.raises(ValueError, match="3 nodes stream their measures"):
+            await svc.submit_experiment(exp.model_dump_json().encode(), {}, {}, "alice")
+        oar.submit_job.assert_not_called()
+
+    async def test_streaming_destination_unknown(self, svc, oar, svc_settings):
+        from app.schemas.experiment import ProfileAssociation
+
+        node = "m3-1.grenoble.iot-lab.info"
+        oar.get_nodes_properties_by_na.return_value = {
+            node: {"site": "grenoble", "archi": "m3:at86rf231"}
+        }
+        # an inline profile names a destination the user doesn't have
+        exp = PhysicalNodesExperiment(
+            name="myexp",
+            duration=60,
+            nodes=[node],
+            profileassociations=[ProfileAssociation(profilename="s", nodes=[node])],
+            profiles={"s": self._streaming_profile("s", ["iotlab", "mylab"])},
+        )
+        with pytest.raises(ValueError, match="destination mylab doesn't exist"):
+            await svc.submit_experiment(exp.model_dump_json().encode(), {}, {}, "alice")
+        oar.submit_job.assert_not_called()
 
     async def test_unknown_node_rejected(self, svc, oar, svc_settings):
         oar.get_nodes_properties_by_na.return_value = {}

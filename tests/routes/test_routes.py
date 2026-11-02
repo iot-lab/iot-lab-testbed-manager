@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.core.deps import (
+    get_destinations_service,
     get_experiment_service,
     get_experiments_service,
     get_firmware_service,
@@ -938,7 +939,12 @@ def test_get_experiment_streaming_access(as_admin):
     app.dependency_overrides[get_ldap_client] = lambda: ldap
     r = as_admin.get("/experiments/42/streaming")
     assert r.status_code == 200
-    assert r.json() == {"token": "tok-42", "owner": "alice", "account_id": 20042}
+    assert r.json() == {
+        "token": "tok-42",
+        "owner": "alice",
+        "account_id": 20042,
+        "destinations": [],
+    }
     ldap.get_uid_number.assert_called_once_with("alice")
 
 
@@ -969,3 +975,87 @@ def test_get_user_streaming(as_user):
 
 def test_get_user_streaming_no_auth(client):
     assert client.get("/user/streaming").status_code == 401
+
+
+# ─── streaming destinations ───────────────────────────────────────────────────
+
+
+def test_streaming_destinations_crud(as_user):
+    from app.schemas.streaming import StreamingDestinationInfo
+
+    svc = MagicMock()
+    svc.get_destinations.return_value = [
+        StreamingDestinationInfo(
+            name="mylab", url="https://lab.test/write", auth="token", secret_set=True
+        )
+    ]
+    app.dependency_overrides[get_destinations_service] = lambda: svc
+    r = as_user.get("/user/streaming/destinations")
+    assert r.status_code == 200
+    assert r.json() == [
+        {
+            "name": "mylab",
+            "url": "https://lab.test/write",
+            "auth": "token",
+            "secret_set": True,
+        }
+    ]
+    body = {"name": "mylab", "url": "https://lab.test/write", "auth": "token"}
+    assert (
+        as_user.post(
+            "/user/streaming/destinations", json=body | {"secret": "t"}
+        ).status_code
+        == 200
+    )
+    saved = svc.save_destination.call_args[0]
+    assert (saved[0].secret, saved[1]) == ("t", "testuser")
+    assert (
+        as_user.put("/user/streaming/destinations/mylab", json=body).status_code == 200
+    )
+    assert svc.modify_destination.call_args[0][1:] == ("testuser", "mylab")
+    svc.delete_destination.side_effect = ValueError("used by the profiles: p1")
+    r = as_user.delete("/user/streaming/destinations/mylab")
+    assert r.status_code == 400
+    svc.delete_destination.side_effect = FileNotFoundError("no")
+    assert as_user.delete("/user/streaming/destinations/x").status_code == 404
+
+
+def test_streaming_destinations_no_auth(client):
+    assert client.get("/user/streaming/destinations").status_code == 401
+
+
+def test_get_experiment_streaming_access_destinations(as_admin):
+    from app.schemas.streaming import StreamingDestinationAccess
+
+    svc = AsyncMock()
+    svc.get_experiment_streaming_token.return_value = ("tok-42", "alice")
+    ldap = MagicMock()
+    ldap.get_uid_number.return_value = 20042
+    destinations = MagicMock()
+    destinations.get_destinations_access.return_value = [
+        StreamingDestinationAccess(
+            name="mylab", url="https://lab.test/write", auth="token", secret="t"
+        )
+    ]
+    app.dependency_overrides[get_experiment_service] = lambda: svc
+    app.dependency_overrides[get_ldap_client] = lambda: ldap
+    app.dependency_overrides[get_destinations_service] = lambda: destinations
+    r = as_admin.get("/experiments/42/streaming")
+    assert r.json()["destinations"] == [
+        {
+            "name": "mylab",
+            "url": "https://lab.test/write",
+            "auth": "token",
+            "secret": "t",
+        }
+    ]
+    destinations.get_destinations_access.assert_called_once_with("alice")
+
+
+def test_get_user_streaming_destinations_admin(as_admin):
+    destinations = MagicMock()
+    destinations.get_destinations_access.return_value = []
+    app.dependency_overrides[get_destinations_service] = lambda: destinations
+    assert as_admin.get("/users/alice/streaming/destinations").json() == []
+    destinations.get_destinations_access.assert_called_once_with("alice")
+    assert as_admin.get("/users/a.b/streaming/destinations").status_code == 400

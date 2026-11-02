@@ -6,10 +6,16 @@ from fastapi import APIRouter, Body, Depends, HTTPException, status
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.clients.ldap_client import LdapClient
-from app.core.deps import get_ldap_client, get_users_service
+from app.core.deps import (
+    get_destinations_service,
+    get_ldap_client,
+    get_users_service,
+)
 from app.core.errors import error_detail
 from app.core.security import get_current_user
+from app.schemas.streaming import StreamingDestination, StreamingDestinationInfo
 from app.schemas.user import NewPassword, StreamingUser, User
+from app.services.destinations_service import DestinationsService
 from app.services.users_service import UsersService
 
 router = APIRouter(prefix="/user", tags=["user"])
@@ -89,6 +95,58 @@ async def get_user_streaming(
     try:
         login = current_user.login or ""
         return StreamingUser(login=login, account_id=ldap_client.get_uid_number(login))
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.get("/streaming/destinations", response_model=list[StreamingDestinationInfo])
+async def get_streaming_destinations(
+    current_user: User = Depends(get_current_user),
+    service: DestinationsService = Depends(get_destinations_service),
+):
+    """Destinations of the streamed measures of the user, without the
+    secrets"""
+    try:
+        return service.get_destinations(current_user.login or "")
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.post("/streaming/destinations")
+async def save_streaming_destination(
+    destination: StreamingDestination,
+    current_user: User = Depends(get_current_user),
+    service: DestinationsService = Depends(get_destinations_service),
+):
+    try:
+        service.save_destination(destination, current_user.login or "")
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.put("/streaming/destinations/{name}")
+async def modify_streaming_destination(
+    name: str,
+    destination: StreamingDestination,
+    current_user: User = Depends(get_current_user),
+    service: DestinationsService = Depends(get_destinations_service),
+):
+    """Replace a destination; without a secret, the stored one is kept"""
+    try:
+        service.modify_destination(destination, current_user.login or "", name)
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.delete("/streaming/destinations/{name}")
+async def delete_streaming_destination(
+    name: str,
+    current_user: User = Depends(get_current_user),
+    service: DestinationsService = Depends(get_destinations_service),
+):
+    """Refused while a profile streams to the destination"""
+    try:
+        service.delete_destination(name, current_user.login or "")
     except Exception as exc:
         raise _err(exc)
 

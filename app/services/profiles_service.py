@@ -41,6 +41,17 @@ class ProfilesService:
     def _profile_dir(self, user_login: str) -> Path:
         return _profile_dir(self._settings, user_login)
 
+    def check_destinations(self, profile: Profile, user_login: str) -> None:
+        """:raises ValueError: a streaming destination of the profile is not
+        a destination of the user"""
+        from app.services.destinations_service import DestinationsService
+
+        if profile.streaming is None:
+            return
+        DestinationsService(self._settings).check_profile_destinations(
+            profile.streaming.get_external_destinations(), user_login
+        )
+
     def get_profile(self, profile_name: str, user_login: str) -> Profile:
         return _read_profile(self._profile_dir(user_login), profile_name)
 
@@ -68,6 +79,7 @@ class ProfilesService:
             if existing_p.profilename == profile.profilename:
                 raise ValueError(f"Profile {profile.profilename} already exist")
         profile.validate_fields()
+        self.check_destinations(profile, user_login)
         (profile_dir / f"{profile.profilename}.json").write_text(
             profile.model_dump_json(exclude_none=True)
         )
@@ -77,6 +89,7 @@ class ProfilesService:
         self, profile: Profile, user_login: str, old_profile_name: str
     ) -> None:
         profile.validate_fields()
+        self.check_destinations(profile, user_login)
         if old_profile_name != profile.profilename:
             existing = self.get_profiles(user_login, "all")
             for existing_p in existing:

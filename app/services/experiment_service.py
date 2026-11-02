@@ -649,6 +649,14 @@ class ExperimentService:
         nodes_properties = await self._oar.get_nodes_properties_by_na()
         exp_profiles = self._resolve_exp_profiles(exp, user_login)
         exp.check_experiment(nodes_properties, exp_firmwares, exp_profiles)
+        for profile in (exp.profiles or {}).values():
+            self._profiles.check_destinations(profile, user_login)
+        streaming_nodes = exp.get_streaming_nodes_count()
+        if streaming_nodes > self._settings.streaming_max_nodes:
+            raise ValueError(
+                f"{streaming_nodes} nodes stream their measures, at most "
+                f"{self._settings.streaming_max_nodes} per experiment"
+            )
 
         if isinstance(exp, PhysicalNodesExperiment):
             await self._oar.check_job_resources_state(user_login, set(exp.nodes or []))

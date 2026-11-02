@@ -5,6 +5,7 @@ from fastapi import Depends
 from app.clients.ldap_client import LdapClient
 from app.clients.oar_client import OarClient
 from app.core.config import Settings, get_settings
+from app.services.destinations_service import DestinationsService
 from app.services.experiment_service import ExperimentService
 from app.services.experiments_service import ExperimentsService
 from app.services.firmware_service import FirmwareService
@@ -52,6 +53,12 @@ def get_profiles_service(
     settings: Settings = Depends(get_settings),
 ) -> ProfilesService:
     return ProfilesService(settings)
+
+
+def get_destinations_service(
+    settings: Settings = Depends(get_settings),
+) -> DestinationsService:
+    return DestinationsService(settings)
 
 
 def get_statistics_service(

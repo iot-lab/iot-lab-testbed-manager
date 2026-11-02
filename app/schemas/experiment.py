@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.schemas.common import FILE_NAME_PATTERN, NAME_PATTERN, NodeRef
 from app.schemas.node import AliasNodes
 from app.schemas.profile import Profile
+from app.schemas.streaming import StreamingDestinationAccess
 
 
 class FirmwareFormat(StrEnum):
@@ -157,6 +158,8 @@ class StreamingAccess(BaseModel):
     token: str
     owner: str
     account_id: int
+    # destinations of the owner, with their secrets
+    destinations: list[StreamingDestinationAccess] = Field(default_factory=list)
 
 
 class _ExperimentBase(BaseModel):
@@ -187,6 +190,21 @@ class _ExperimentBase(BaseModel):
         if not self.profileassociations:
             return set()
         return {pa.profilename for pa in self.profileassociations if pa.profilename}
+
+    def get_streaming_nodes_count(self) -> int:
+        """Nodes whose profile streams the measures (profiles inline, after
+        check_profile_associations)"""
+        count = 0
+        for pa in self.profileassociations or []:
+            profile = (self.profiles or {}).get(pa.profilename or "")
+            if profile is None or not profile.is_streaming():
+                continue
+            count += sum(self._nodes_count(node) for node in pa.nodes or [])
+        return count
+
+    def _nodes_count(self, node: str) -> int:
+        """Nodes of an experiment node reference"""
+        return 1
 
     def get_script_names(self) -> set[str]:
         if not self.siteassociations or not self.siteassociations.script:
@@ -365,6 +383,10 @@ class PhysicalNodesExperiment(_ExperimentBase):
 class AliasNodesExperiment(_ExperimentBase):
     type: Literal["alias"] = "alias"
     nodes: list[AliasNodes] | None = None
+
+    def _nodes_count(self, node: str) -> int:
+        """Nodes of an alias"""
+        return sum(n.nbnodes or 0 for n in self.nodes or [] if n.alias == node)
 
     def get_nodes_string(
         self, cluster_sizes: dict[str, int | None] | None = None

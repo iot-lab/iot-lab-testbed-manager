@@ -182,7 +182,7 @@ class TestM3ProfileValidation:
         )
         # events only: valid monitoring configuration
         p.validate_fields()
-        assert p.model_dump()["streaming"] == {
+        assert p.model_dump(exclude_none=True)["streaming"] == {
             "period": 100,
             "streams": ["consumption", "event"],
         }

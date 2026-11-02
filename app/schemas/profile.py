@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.common import NAME_PATTERN
+from app.schemas.streaming import IOTLAB_DESTINATION, check_destination_name
 
 _CONSUMPTION_PERIODS = {140, 204, 332, 588, 1100, 2116, 4156, 8244}
 _CONSUMPTION_AVERAGES = {1, 4, 16, 64, 128, 256, 512, 1024}
@@ -90,13 +91,26 @@ class M3Radio(BaseModel):
 _OUTPUTS = ("oml", "jsonl", "streaming")
 _STREAMS = ("consumption", "radio", "event")
 _STREAMING_MAX_PERIOD = 3600 * 1000
+# the hosted database keeps millisecond timestamps
+_IOTLAB_MIN_PERIOD = 1
+_MAX_EXTERNAL_DESTINATIONS = 2
 
 
 class ProfileStreaming(BaseModel):
-    """Streaming of the measures: downsampling period (ms), streams"""
+    """Streaming of the measures: downsampling period (ms), streams, names
+    of the destinations of the user (default: iotlab, the hosted database)"""
 
     period: int | None = None
     streams: list[str] | None = None
+    destinations: list[str] | None = None
+
+    def get_destinations(self) -> list[str]:
+        if self.destinations is None:
+            return [IOTLAB_DESTINATION]
+        return self.destinations
+
+    def get_external_destinations(self) -> list[str]:
+        return [d for d in self.get_destinations() if d != IOTLAB_DESTINATION]
 
     def validate_fields(self) -> None:
         if self.period is not None and not (0 <= self.period <= _STREAMING_MAX_PERIOD):
@@ -107,6 +121,27 @@ class ProfileStreaming(BaseModel):
         if self.streams is not None:
             if not self.streams or any(s not in _STREAMS for s in self.streams):
                 raise ValueError(f"You must set valid streams: {_STREAMS}")
+        destinations = self.get_destinations()
+        if not destinations:
+            raise ValueError("You must set at least one streaming destination")
+        for name in destinations:
+            check_destination_name(name)
+        if len(set(destinations)) != len(destinations):
+            raise ValueError("A streaming destination is set several times")
+        if len(self.get_external_destinations()) > _MAX_EXTERNAL_DESTINATIONS:
+            raise ValueError(
+                f"You must set at most {_MAX_EXTERNAL_DESTINATIONS} streaming "
+                f"destinations besides {IOTLAB_DESTINATION}"
+            )
+        if (
+            IOTLAB_DESTINATION in destinations
+            and self.period is not None
+            and self.period < _IOTLAB_MIN_PERIOD
+        ):
+            raise ValueError(
+                f"You must set a streaming period of at least {_IOTLAB_MIN_PERIOD} "
+                f"ms with the destination {IOTLAB_DESTINATION}"
+            )
 
 
 class ProfileEvents(BaseModel):
@@ -131,6 +166,15 @@ class M3Profile(BaseModel):
     outputs: list[str] | None = None
     streaming: ProfileStreaming | None = None
     events: ProfileEvents | None = None
+
+    def is_streaming(self) -> bool:
+        return self.outputs is not None and "streaming" in self.outputs
+
+    def get_external_destinations(self) -> list[str]:
+        """Destinations of the user the measures are streamed to"""
+        if not self.is_streaming():
+            return []
+        return (self.streaming or ProfileStreaming()).get_external_destinations()
 
     def validate_fields(self) -> None:
         if not self.profilename or not re.match(NAME_PATTERN, self.profilename):
