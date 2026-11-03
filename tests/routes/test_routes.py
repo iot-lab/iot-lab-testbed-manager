@@ -6,6 +6,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from app.core.config import Settings, get_settings
 from app.core.deps import (
     get_destinations_service,
     get_experiment_service,
@@ -65,6 +66,16 @@ def as_admin(client):
     """Authenticate requests as admin."""
     app.dependency_overrides[get_current_user] = lambda: _ADMIN
     app.dependency_overrides[get_admin_user] = lambda: _ADMIN
+    return client
+
+
+@pytest.fixture
+def as_proxy(client):
+    """Authenticate requests as the ingest proxy (streaming admin token)."""
+    app.dependency_overrides[get_settings] = lambda: Settings.model_construct(
+        streaming_admin_token="proxy-token"
+    )
+    client.headers["Authorization"] = "Bearer proxy-token"
     return client
 
 
@@ -930,14 +941,17 @@ def test_get_experiments_offset_empty_when_missing(as_admin):
 # ─── streaming access (ingest proxy) ──────────────────────────────────────────
 
 
-def test_get_experiment_streaming_access(as_admin):
+def test_get_experiment_streaming_access(as_proxy):
     svc = AsyncMock()
     svc.get_experiment_streaming_token.return_value = ("tok-42", "alice")
     ldap = MagicMock()
     ldap.get_uid_number.return_value = 20042
+    destinations = MagicMock()
+    destinations.get_destinations_access.return_value = []
     app.dependency_overrides[get_experiment_service] = lambda: svc
     app.dependency_overrides[get_ldap_client] = lambda: ldap
-    r = as_admin.get("/experiments/42/streaming")
+    app.dependency_overrides[get_destinations_service] = lambda: destinations
+    r = as_proxy.get("/experiments/42/streaming")
     assert r.status_code == 200
     assert r.json() == {
         "token": "tok-42",
@@ -948,19 +962,37 @@ def test_get_experiment_streaming_access(as_admin):
     ldap.get_uid_number.assert_called_once_with("alice")
 
 
-def test_get_experiment_streaming_access_no_token(as_admin):
+def test_get_experiment_streaming_access_no_token(as_proxy):
     svc = AsyncMock()
     svc.get_experiment_streaming_token.side_effect = FileNotFoundError("no token")
     app.dependency_overrides[get_experiment_service] = lambda: svc
     app.dependency_overrides[get_ldap_client] = lambda: MagicMock()
-    r = as_admin.get("/experiments/42/streaming")
+    r = as_proxy.get("/experiments/42/streaming")
     assert r.status_code == 404
 
 
-def test_get_experiment_streaming_access_admin_only(as_user):
+@pytest.mark.parametrize(
+    "path", ["/experiments/42/streaming", "/users/alice/streaming/destinations"]
+)
+def test_streaming_proxy_routes_refused(client, path):
     app.dependency_overrides[get_experiment_service] = lambda: AsyncMock()
-    r = as_user.get("/experiments/42/streaming")
-    assert r.status_code == 403
+    app.dependency_overrides[get_destinations_service] = lambda: MagicMock()
+    app.dependency_overrides[get_settings] = lambda: Settings.model_construct(
+        streaming_admin_token="proxy-token"
+    )
+    # admin login, no token, wrong token
+    app.dependency_overrides[get_current_user] = lambda: _ADMIN
+    app.dependency_overrides[get_admin_user] = lambda: _ADMIN
+    assert client.get(path, auth=("admin", "pass")).status_code == 401
+    assert client.get(path).status_code == 401
+    r = client.get(path, headers={"Authorization": "Bearer bad"})
+    assert r.status_code == 401
+    # token not set in the testbed manager: always refused
+    app.dependency_overrides[get_settings] = lambda: Settings.model_construct(
+        streaming_admin_token=""
+    )
+    r = client.get(path, headers={"Authorization": "Bearer "})
+    assert r.status_code == 401
 
 
 def test_get_user_streaming(as_user):
@@ -1024,7 +1056,7 @@ def test_streaming_destinations_no_auth(client):
     assert client.get("/user/streaming/destinations").status_code == 401
 
 
-def test_get_experiment_streaming_access_destinations(as_admin):
+def test_get_experiment_streaming_access_destinations(as_proxy):
     from app.schemas.streaming import StreamingDestinationAccess
 
     svc = AsyncMock()
@@ -1040,7 +1072,7 @@ def test_get_experiment_streaming_access_destinations(as_admin):
     app.dependency_overrides[get_experiment_service] = lambda: svc
     app.dependency_overrides[get_ldap_client] = lambda: ldap
     app.dependency_overrides[get_destinations_service] = lambda: destinations
-    r = as_admin.get("/experiments/42/streaming")
+    r = as_proxy.get("/experiments/42/streaming")
     assert r.json()["destinations"] == [
         {
             "name": "mylab",
@@ -1052,10 +1084,10 @@ def test_get_experiment_streaming_access_destinations(as_admin):
     destinations.get_destinations_access.assert_called_once_with("alice")
 
 
-def test_get_user_streaming_destinations_admin(as_admin):
+def test_get_user_streaming_destinations_proxy(as_proxy):
     destinations = MagicMock()
     destinations.get_destinations_access.return_value = []
     app.dependency_overrides[get_destinations_service] = lambda: destinations
-    assert as_admin.get("/users/alice/streaming/destinations").json() == []
+    assert as_proxy.get("/users/alice/streaming/destinations").json() == []
     destinations.get_destinations_access.assert_called_once_with("alice")
-    assert as_admin.get("/users/a.b/streaming/destinations").status_code == 400
+    assert as_proxy.get("/users/a.b/streaming/destinations").status_code == 400

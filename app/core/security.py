@@ -1,7 +1,13 @@
 import logging
+import secrets
 
 from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi.security import (
+    HTTPAuthorizationCredentials,
+    HTTPBasic,
+    HTTPBasicCredentials,
+    HTTPBearer,
+)
 
 from app.clients.ldap_client import (
     LDAP_UNAVAILABLE_ERRORS,
@@ -10,6 +16,7 @@ from app.clients.ldap_client import (
     LdapUnavailableError,
 )
 from app.core.auth_cache import get_auth_cache
+from app.core.config import Settings, get_settings
 from app.core.deps import get_ldap_client
 from app.schemas.user import User
 
@@ -17,6 +24,7 @@ logger = logging.getLogger(__name__)
 
 _basic = HTTPBasic()
 _basic_optional = HTTPBasic(auto_error=False)
+_bearer_optional = HTTPBearer(auto_error=False)
 
 
 def _ldap_unavailable(login: str, exc: Exception) -> HTTPException:
@@ -136,3 +144,25 @@ def is_optional_admin(
         return False
     except LdapException:
         return False
+
+
+def require_streaming_proxy(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_optional),
+    settings: Settings = Depends(get_settings),
+) -> None:
+    """The ingest proxy of the streamed measures, authenticated by the
+    shared streaming_admin_token (Bearer): routes giving the experiment
+    tokens and the destination secrets of any user. Refused when the token
+    is not set."""
+    if (
+        not settings.streaming_admin_token
+        or credentials is None
+        or not secrets.compare_digest(
+            credentials.credentials.encode(), settings.streaming_admin_token.encode()
+        )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )

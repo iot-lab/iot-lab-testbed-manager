@@ -9,7 +9,11 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.config import Settings, get_settings
 from app.core.deps import get_destinations_service, get_users_service
 from app.core.errors import error_detail
-from app.core.security import get_admin_user, is_optional_admin
+from app.core.security import (
+    get_admin_user,
+    is_optional_admin,
+    require_streaming_proxy,
+)
 from app.schemas.common import NAME_PATTERN
 from app.schemas.streaming import StreamingDestinationAccess
 from app.schemas.user import HASH_PATTERN, SendEmailRequest, User, UserState
@@ -174,14 +178,14 @@ async def get_user(
 @router.get(
     "/{login}/streaming/destinations",
     response_model=list[StreamingDestinationAccess],
+    dependencies=[Depends(require_streaming_proxy)],
 )
 async def get_user_streaming_destinations(
     login: str,
-    admin_user: User = Depends(get_admin_user),
     service: DestinationsService = Depends(get_destinations_service),
 ):
     """Destinations of a user with their secrets, for the ingest proxy
-    (destination test)"""
+    (destination test, streaming admin token)"""
     try:
         if not login or not re.match(NAME_PATTERN, login):
             raise ValueError("Invalid login")

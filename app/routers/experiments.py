@@ -18,7 +18,12 @@ from app.core.deps import (
 )
 from app.core.errors import error_detail
 from app.core.forms import read_form
-from app.core.security import get_admin_user, get_current_user, is_current_user_admin
+from app.core.security import (
+    get_admin_user,
+    get_current_user,
+    is_current_user_admin,
+    require_streaming_proxy,
+)
 from app.schemas.experiment import StreamingAccess
 from app.schemas.user import User
 from app.services.destinations_service import DestinationsService
@@ -237,16 +242,19 @@ async def get_experiment_wstoken(
         raise _err(exc)
 
 
-@router.get("/{id}/streaming", response_model=StreamingAccess)
+@router.get(
+    "/{id}/streaming",
+    response_model=StreamingAccess,
+    dependencies=[Depends(require_streaming_proxy)],
+)
 async def get_experiment_streaming_access(
     id: int,
-    _admin_user: User = Depends(get_admin_user),
     service: ExperimentService = Depends(get_experiment_service),
     ldap_client: LdapClient = Depends(get_ldap_client),
     destinations: DestinationsService = Depends(get_destinations_service),
 ):
     """Experiment token, owner, tenant and destinations of the owner, for
-    the ingest proxy of the streamed measures (admin only)"""
+    the ingest proxy of the streamed measures (streaming admin token)"""
     try:
         token, owner = await service.get_experiment_streaming_token(id)
         return StreamingAccess(
