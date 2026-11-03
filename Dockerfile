@@ -2,20 +2,10 @@ FROM python:3.12-slim AS builder
 
 WORKDIR /build
 COPY pyproject.toml .
-RUN pip install --no-cache-dir hatchling && \
-    pip install --no-cache-dir --target /deps \
-        fastapi \
-        "uvicorn[standard]" \
-        pydantic \
-        pydantic-settings \
-        ldap3 \
-        passlib \
-        httpx \
-        asyncpg \
-        python-multipart \
-        aiosmtplib \
-        jinja2 \
-        orjson
+# dependencies of pyproject.toml, the single list
+RUN python -c "import tomllib; print('\\n'.join(tomllib.load(open('pyproject.toml', 'rb'))['project']['dependencies']))" \
+        > requirements.txt && \
+    pip install --no-cache-dir --target /deps -r requirements.txt
 
 
 FROM python:3.12-slim
