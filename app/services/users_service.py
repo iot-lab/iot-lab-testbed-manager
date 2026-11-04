@@ -340,8 +340,6 @@ class UsersService:
                         "",
                         "sympa@inria.fr",
                     )
-                    login = mod_user.login or ""
-                    await self._delete_streamed_data(login, self._account_id(login))
         except (LdapException, Exception) as exc:
             raise RuntimeError("Modify user error") from exc
 
