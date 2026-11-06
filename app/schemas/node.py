@@ -21,6 +21,7 @@ class PropertyName(StrEnum):
     power_control = "power_control"
     power_consumption = "power_consumption"
     radio_sniffing = "radio_sniffing"
+    gpio = "gpio"
 
 
 class AliasProperties(BaseModel):

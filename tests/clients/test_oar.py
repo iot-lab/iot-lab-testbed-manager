@@ -668,6 +668,41 @@ class TestOarClient:
         assert any(r.network_address == "m3-1.grenoble.iot-lab.info" for r in result)
 
     @pytest.mark.anyio
+    async def test_get_resources_gpio(self, oar_settings):
+        client = OarClient(oar_settings)
+        client._rest = AsyncMock()
+        client._rest.get.return_value = json.dumps(
+            {
+                "api_timestamp": 0,
+                "items": [
+                    {
+                        "id": 1,
+                        "network_address": "m3-1.grenoble.iot-lab.info",
+                        "site": "grenoble",
+                        "archi": "m3:at86rf231",
+                        "state": "Alive",
+                        "production": "YES",
+                        "gpio": "2",
+                    },
+                    {
+                        "id": 2,
+                        "network_address": "m3-2.grenoble.iot-lab.info",
+                        "site": "grenoble",
+                        "archi": "m3:at86rf231",
+                        "state": "Alive",
+                        "production": "YES",
+                    },
+                ],
+            }
+        )
+        client._resources_by_id = {}
+        result = await client.get_resources("alice", "all", "all", "all")
+        assert {r.network_address: r.gpio for r in result} == {
+            "m3-1.grenoble.iot-lab.info": 2,
+            "m3-2.grenoble.iot-lab.info": 0,
+        }
+
+    @pytest.mark.anyio
     async def test_get_resources_filters_site(self, oar_settings):
         client = OarClient(oar_settings)
         client._rest = AsyncMock()

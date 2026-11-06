@@ -654,6 +654,7 @@ class OarClient:
                     power_control=int(item.get("power_control") or 0),
                     power_consumption=int(item.get("power_consumption") or 0),
                     radio_sniffing=int(item.get("radio_sniffing") or 0),
+                    gpio=int(item.get("gpio") or 0),
                 )
             )
         return resources

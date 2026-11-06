@@ -15,6 +15,7 @@ class Resource(BaseModel):
     power_control: int | None = None
     power_consumption: int | None = None
     radio_sniffing: int | None = None
+    gpio: int | None = None
     site: str | None = None
     network_address: str | None = None
     state: str | None = None
