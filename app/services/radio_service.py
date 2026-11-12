@@ -66,6 +66,14 @@ def _check_line(check: dict[str, Any]) -> str:
     return f"- {check['name']}: {result}, {check['detail']}"
 
 
+def _public_member(member: tarfile.TarInfo) -> tarfile.TarInfo:
+    """A file of a downloaded archive, without the account of the server."""
+    member.uid = member.gid = 0
+    member.uname = member.gname = ""
+    member.mode = 0o644
+    return member
+
+
 class RadioService:
     def __init__(self, oar_client: OarClient, settings: Settings) -> None:
         self._oar = oar_client
@@ -282,7 +290,11 @@ class RadioService:
         with tempfile.NamedTemporaryFile(suffix=".tar", delete=False) as archive:
             with tarfile.open(fileobj=archive, mode="w") as tar:
                 for name in MEASURE_FILES:
-                    tar.add(directory / name, arcname=f"{measure}/{name}")
+                    tar.add(
+                        directory / name,
+                        arcname=f"{measure}/{name}",
+                        filter=_public_member,
+                    )
         return Path(archive.name), f"radio-{site}-{radio}-{measure}.tar"
 
     # --- upload -----------------------------------------------------------

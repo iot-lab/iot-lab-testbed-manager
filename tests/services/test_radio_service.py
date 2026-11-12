@@ -331,6 +331,12 @@ def test_archive_of_a_measure(service: RadioService) -> None:
             "20261204T220012Z/rounds.csv",
             "20261204T220012Z/links.csv.gz",
         ]
+        # a public download: nothing of the account of the server in it
+        owners = {(m.uid, m.gid, m.uname, m.gname, m.mode) for m in tar.getmembers()}
+        assert owners == {(0, 0, "", "", 0o644)}
+        description = tar.extractfile("20261204T220012Z/measure.json")
+        assert description is not None
+        assert json.loads(description.read())["site"] == "lille"
     archive.unlink()
 
 
