@@ -88,6 +88,21 @@ class Settings(BaseSettings):
     # Nodes streaming their measures in one experiment, at most
     streaming_max_nodes: int = 50
 
+    # Radio links between the nodes, measured by the campaigns of
+    # iot-lab-radio. Directory of the measures; empty: "radio" under
+    # experiments_home_path
+    radio_path: str = ""
+    # Account uploading the measures, besides the admins; empty: admins only
+    radio_upload_user: str = ""
+    # Share of the nodes of a campaign that must be measured for its measure
+    # to be published without an admin
+    radio_min_measured: float = 0.5
+    # Nodes missing in the last measure keep the links of an older one, at
+    # most this much older
+    radio_max_age_weeks: int = 8
+    # Months the old measures are kept
+    radio_keep_months: int = 12
+
     # Site managers — comma-separated "site:url" pairs
     # e.g. SITEMANAGER_URLS=grenoble:http://grenoble.iot-lab.info:8080/eh,paris:http://...
     sitemanager_urls: str = ""
