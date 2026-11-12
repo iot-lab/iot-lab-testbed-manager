@@ -28,6 +28,7 @@ from app.routers import (
     monitoring,
     nodes,
     oar,
+    radio,
     sites,
     statistics,
     user,
@@ -120,6 +121,7 @@ app.include_router(groups.router)
 app.include_router(drawgantt.router)
 app.include_router(statistics.router)
 app.include_router(sites.router)
+app.include_router(radio.router)
 app.include_router(oar.router)
 
 

@@ -103,6 +103,18 @@ def get_admin_user(
     return current_user
 
 
+def get_radio_uploader(
+    current_user: User = Depends(get_current_user),
+    ldap_client: LdapClient = Depends(get_ldap_client),
+    settings: Settings = Depends(get_settings),
+) -> User:
+    """Who may upload radio measures: the account of the campaigns of
+    iot-lab-radio (radio_upload_user), or an admin."""
+    if settings.radio_upload_user and current_user.login == settings.radio_upload_user:
+        return current_user
+    return get_admin_user(current_user, ldap_client)
+
+
 def is_current_user_admin(
     current_user: User = Depends(get_current_user),
     ldap_client: LdapClient = Depends(get_ldap_client),

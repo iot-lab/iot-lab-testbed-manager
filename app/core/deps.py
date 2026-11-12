@@ -11,6 +11,7 @@ from app.services.experiments_service import ExperimentsService
 from app.services.firmware_service import FirmwareService
 from app.services.nodes_service import NodesService
 from app.services.profiles_service import ProfilesService
+from app.services.radio_service import RadioService
 from app.services.statistics_service import StatisticsService
 from app.services.users_service import UsersService
 
@@ -53,6 +54,13 @@ def get_profiles_service(
     settings: Settings = Depends(get_settings),
 ) -> ProfilesService:
     return ProfilesService(settings)
+
+
+def get_radio_service(
+    oar_client: OarClient = Depends(get_oar_client),
+    settings: Settings = Depends(get_settings),
+) -> RadioService:
+    return RadioService(oar_client, settings)
 
 
 def get_destinations_service(

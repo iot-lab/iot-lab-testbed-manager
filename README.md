@@ -33,6 +33,8 @@ Key settings:
 | `EXPERIMENTS_HOME_PATH` | User experiment storage root | — |
 | `FIRMWARES_PATH` | Firmware storage root | — |
 | `SMTP_HOST` | SMTP relay host | — |
+| `RADIO_PATH` | Directory of the radio measures | `radio` under `EXPERIMENTS_HOME_PATH` |
+| `RADIO_UPLOAD_USER` | Account uploading the radio measures, besides the admins | `""` |
 | `SITEMANAGER_URLS` | Comma-separated `site:url` pairs for per-site managers | `""` |
 
 See `.env.example` for the full list.
@@ -126,10 +128,42 @@ All routes are mounted under `API_PREFIX` (default `/api`).
 | `/statistics` | Cached testbed statistics | Admin |
 | `/sites` | Site and node inventory (public) | — |
 | `/drawgantt` | Gantt chart data for the scheduler (public) | — |
+| `/radio`, `/sites/{site}/radio` | Radio links between the nodes, and the measures they come from | - (read), campaign account or Admin (upload), Admin (changes) |
 | `/oar` | OAR prologue/epilogue callbacks | — |
 | `/health` | Liveness check | — |
 
 Authentication is HTTP Basic, verified against LDAP. Admin endpoints additionally require the user to be a member of the `admin` LDAP group.
+
+### Radio links
+
+The radio links between the nodes of a site are measured by campaigns of
+[iot-lab-radio](https://github.com/iot-lab/iot-lab-radio), which upload a
+measure: `measure.json`, `nodes.csv`, `rounds.csv` and `links.csv.gz`.
+
+| Route | Description |
+|---|---|
+| `GET /radio` | Sites and radios with a published measure |
+| `GET /sites/{site}/radio` | Per radio: channels, powers, default configuration, date of the links |
+| `GET /sites/{site}/radio/{radio}/links` | Links of a configuration (`channel`, `power`): from and to `node`, inside `nodes`, or all, cut at 20000; `min_prr`, `min_rssi`, `format=csv` |
+| `GET /sites/{site}/radio/{radio}/neighbors` | Per node, the nodes it hears and is heard by above `min_prr` |
+| `GET /sites/{site}/radio/{radio}/measures` | The measures kept, latest first |
+| `GET /sites/{site}/radio/{radio}/measures/{id}` | A measure: description, state, nodes |
+| `GET /sites/{site}/radio/{radio}/measures/{id}/download` | Its files, in a tar archive |
+| `POST /sites/{site}/radio/{radio}/measures` | Upload of a measure (multipart, the four files); answers its id, its state and its checks |
+| `PUT /sites/{site}/radio/{radio}/measures/{id}` | `{"state": "published"}` or `"rejected"` |
+| `DELETE /sites/{site}/radio/{radio}/measures/{id}` | Removes a measure |
+
+An uploaded measure is checked: its files against each other, its nodes
+against the inventory of the site, the share of the nodes measured
+(`RADIO_MIN_MEASURED`), and its links against those of the last published
+measure. It is published when it passes, kept as a draft for an admin
+otherwise; the admins get a mail in both cases.
+
+The links served are a view built from the published measures, one SQLite
+file per site and radio (`current.sqlite`): the last measure, completed for
+the nodes it misses by the measures at most `RADIO_MAX_AGE_WEEKS` older, as
+long as the nodes did not move. The measures older than `RADIO_KEEP_MONTHS`
+are removed.
 
 ## Architecture
 
@@ -144,7 +178,7 @@ app/
 │   └── oar_client.py   # OAR HTTP + PostgreSQL (httpx + asyncpg)
 ├── schemas/            # Pydantic v2 models
 ├── services/           # Business logic (filesystem + LDAP + OAR)
-├── routers/            # FastAPI route handlers (11 routers)
+├── routers/            # FastAPI route handlers (12 routers)
 ├── utils/              # Node address helpers, firmware detection, mail
 └── templates/          # Jinja2 email templates (.j2)
 ```

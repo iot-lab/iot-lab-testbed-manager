@@ -304,12 +304,11 @@ class TestCheckerPortalUpload:
         svc = MagicMock()
         svc.detect_format.return_value = "elf"
         app.dependency_overrides[get_firmware_service] = lambda: svc
-        data_url = "data:application/octet-stream;base64," + base64.b64encode(
-            b"\x7fELF" + b"\x00" * 8
-        ).decode()
-        r = as_user.post(
-            "/firmwares/checker", files={"firmware.bin": (None, data_url)}
+        data_url = (
+            "data:application/octet-stream;base64,"
+            + base64.b64encode(b"\x7fELF" + b"\x00" * 8).decode()
         )
+        r = as_user.post("/firmwares/checker", files={"firmware.bin": (None, data_url)})
         assert r.status_code == 200
         assert r.json() == {"format": "elf"}
         assert svc.detect_format.call_args[0][0] == data_url.encode()
@@ -325,12 +324,10 @@ class TestCheckerLargeUpload:
         svc.detect_format.return_value = "elf"
         app.dependency_overrides[get_firmware_service] = lambda: svc
         payload = b"\x7fELF" + b"\x00" * (2 * 1024 * 1024)
-        data_url = "data:application/octet-stream;base64," + base64.b64encode(
-            payload
-        ).decode()
-        r = as_user.post(
-            "/firmwares/checker", files={"firmware.bin": (None, data_url)}
+        data_url = (
+            "data:application/octet-stream;base64," + base64.b64encode(payload).decode()
         )
+        r = as_user.post("/firmwares/checker", files={"firmware.bin": (None, data_url)})
         assert r.status_code == 200
 
     def test_part_over_limit_is_a_400(self, as_user, monkeypatch):

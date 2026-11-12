@@ -548,9 +548,7 @@ class TestOarClient:
         assert len(self._paths(client)) == 2
 
     @pytest.mark.anyio
-    async def test_recent_job_ending_seen_before_the_active_list(
-        self, oar_settings
-    ):
+    async def test_recent_job_ending_seen_before_the_active_list(self, oar_settings):
         client = self._client_with_active(
             oar_settings, self._row(42), moving=[self._row(42, "Finishing")]
         )
