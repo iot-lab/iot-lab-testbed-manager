@@ -23,6 +23,17 @@ class StatisticsService:
     def _stats_dir(self) -> Path:
         return _stats_dir(self._settings)
 
+    def statistics_dir(self) -> Path:
+        """Directory of the cached statistics (created if missing)."""
+        return self._stats_dir()
+
+    def statistics_path(self, stat_name: str) -> Path:
+        """Path of a cached statistics file, FileNotFoundError if missing."""
+        f = self._stats_dir() / f"{stat_name}.json"
+        if not f.is_file():
+            raise FileNotFoundError(f"Statistics file {stat_name} doesn't exist")
+        return f
+
     def statistics_file_exists(self, stat_name: str) -> bool:
         return (self._stats_dir() / f"{stat_name}.json").is_file()
 

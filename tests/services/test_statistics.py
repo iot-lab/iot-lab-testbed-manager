@@ -78,3 +78,15 @@ class TestUpdateStatisticsFiles:
 
         page = stats.get_statistics("experiments-0")
         assert page == [{"id": 7, "nb_nodes": 1, "nodes": ["m3-1.lille.iot-lab.info"]}]
+
+
+class TestStatisticsPath:
+    def test_path_and_missing(self, tmp_settings):
+        from app.services.statistics_service import StatisticsService
+
+        svc = StatisticsService(tmp_settings)
+        svc.save_statistics("usage-summary", {"version": 1})
+        assert svc.statistics_path("usage-summary").name == "usage-summary.json"
+        assert svc.statistics_dir().name == "statistics_new_api"
+        with pytest.raises(FileNotFoundError):
+            svc.statistics_path("missing")

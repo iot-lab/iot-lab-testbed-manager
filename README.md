@@ -125,7 +125,7 @@ All routes are mounted under `API_PREFIX` (default `/api`).
 | `/users` | User management | Admin |
 | `/user` | Self-service (profile, SSH keys, password) | User |
 | `/groups` | Group management | Admin |
-| `/statistics` | Cached testbed statistics | Admin |
+| `/statistics` | Cached testbed statistics; `/statistics/summary`: weekly usage summary of the statistics page of the web portal | Admin |
 | `/sites` | Site and node inventory (public) | — |
 | `/drawgantt` | Gantt chart data for the scheduler (public) | — |
 | `/radio`, `/sites/{site}/radio` | Radio links between the nodes, and the measures they come from | - (read), campaign account or Admin (upload), Admin (changes) |

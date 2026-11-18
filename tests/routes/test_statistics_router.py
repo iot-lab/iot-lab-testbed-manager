@@ -126,3 +126,40 @@ class TestGetExperimentsOffset:
         app.dependency_overrides[get_statistics_service] = lambda: svc
         r = as_admin.get("/statistics/experiments/offset")
         assert r.status_code == 500
+
+
+class TestUsageSummary:
+    def test_get_requires_authentication(self, client):
+        assert client.get("/statistics/summary").status_code == 401
+
+    def test_get_404_before_the_first_build(self, as_admin):
+        svc = MagicMock()
+        svc.statistics_path.side_effect = FileNotFoundError("missing")
+        app.dependency_overrides[get_statistics_service] = lambda: svc
+        assert as_admin.get("/statistics/summary").status_code == 404
+
+    def test_get_returns_the_file(self, as_admin, tmp_path):
+        path = tmp_path / "usage-summary.json"
+        path.write_text('{"version": 1}')
+        svc = MagicMock()
+        svc.statistics_path.return_value = path
+        app.dependency_overrides[get_statistics_service] = lambda: svc
+        r = as_admin.get("/statistics/summary")
+        assert r.status_code == 200
+        assert r.headers["content-type"] == "application/json"
+        assert r.json() == {"version": 1}
+        svc.statistics_path.assert_called_once_with("usage-summary")
+
+    def test_put_rebuilds(self, as_admin, monkeypatch):
+        job = AsyncMock(return_value="/tmp/usage-summary.json")
+        monkeypatch.setattr("app.routers.statistics.update_usage_summary_job", job)
+        assert as_admin.put("/statistics/summary").status_code == 200
+        job.assert_awaited_once()
+
+    def test_put_500_on_failure(self, as_admin, monkeypatch):
+        job = AsyncMock(side_effect=RuntimeError("boom"))
+        monkeypatch.setattr("app.routers.statistics.update_usage_summary_job", job)
+        assert as_admin.put("/statistics/summary").status_code == 500
+
+    def test_put_requires_authentication(self, client):
+        assert client.put("/statistics/summary").status_code == 401

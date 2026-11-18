@@ -33,6 +33,11 @@ class Settings(BaseSettings):
     # statistics_hour to a negative value to disable the statistics task.
     statistics_hour: int = 4
     activation_cleanup_hour: int = 3
+    # Weekly usage summary of the statistics page of the web portal, built
+    # from the statistics cache: day of the week (0 Monday, negative
+    # disables it) and hour of day (local time), after the statistics task.
+    statistics_summary_weekday: int = 0
+    statistics_summary_hour: int = 5
 
     # LDAP
     ldap_host: str

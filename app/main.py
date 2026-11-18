@@ -18,6 +18,8 @@ from app.core.scheduler import (
     daily_task,
     purge_activation_files_job,
     update_statistics_job,
+    update_usage_summary_job,
+    weekly_task,
 )
 from app.core.trailing_slash import StripTrailingSlashMiddleware
 from app.routers import (
@@ -68,6 +70,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 )
             )
         )
+        if settings.statistics_summary_weekday >= 0:
+            tasks.append(
+                asyncio.create_task(
+                    weekly_task(
+                        settings.statistics_summary_weekday,
+                        settings.statistics_summary_hour,
+                        lambda: update_usage_summary_job(settings),
+                        "usage-summary",
+                    )
+                )
+            )
         tasks.append(
             asyncio.create_task(
                 daily_task(

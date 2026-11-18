@@ -3,18 +3,22 @@
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import FileResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.core.config import Settings, get_settings
 from app.core.deps import (
     get_experiments_service,
     get_statistics_service,
     get_users_service,
 )
 from app.core.errors import error_detail
+from app.core.scheduler import update_usage_summary_job
 from app.core.security import get_admin_user
 from app.schemas.user import User
 from app.services.experiments_service import ExperimentsService
 from app.services.statistics_service import StatisticsService
+from app.services.usage_summary_service import SUMMARY_NAME
 from app.services.users_service import UsersService
 
 router = APIRouter(prefix="/statistics", tags=["statistics"])
@@ -117,5 +121,30 @@ async def get_experiments_statistics(
         )
     try:
         return service.get_statistics(f"experiments-{offset}")
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.get("/summary")
+async def get_usage_summary(
+    admin_user: User = Depends(get_admin_user),
+    service: StatisticsService = Depends(get_statistics_service),
+):
+    """The usage summary of the statistics page (built once a week)."""
+    try:
+        path = service.statistics_path(SUMMARY_NAME)
+    except Exception as exc:
+        raise _err(exc)
+    return FileResponse(path, media_type="application/json")
+
+
+@router.put("/summary")
+async def update_usage_summary(
+    admin_user: User = Depends(get_admin_user),
+    settings: Settings = Depends(get_settings),
+):
+    """Rebuild the usage summary now, from the statistics cache as it is."""
+    try:
+        await update_usage_summary_job(settings)
     except Exception as exc:
         raise _err(exc)
