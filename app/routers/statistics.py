@@ -43,7 +43,9 @@ async def _do_update_statistics(
     """Regenerate all statistics files from live data."""
     # Users snapshot
     user_list = users.get_users()
-    stats.save_statistics("users", [u.model_dump(exclude_none=True) for u in user_list])
+    stats.save_statistics(
+        "users", [u.model_dump(mode="json", exclude_none=True) for u in user_list]
+    )
 
     # Compute experiment page offsets from total terminated count
     total = await experiments.get_experiments_total()
@@ -61,7 +63,7 @@ async def _do_update_statistics(
             "Terminated,Error", str(_EXP_LIMIT), str(offset), include_nodes=True
         )
         stats.save_statistics(
-            stat_name, [j.model_dump(exclude_none=True) for j in jobs]
+            stat_name, [j.model_dump(mode="json", exclude_none=True) for j in jobs]
         )
 
 

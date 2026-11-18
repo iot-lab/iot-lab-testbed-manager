@@ -54,3 +54,27 @@ class TestStatisticsService:
         svc = StatisticsService(tmp_settings)
         with pytest.raises(FileNotFoundError):
             svc.get_statistics_date("missing")
+
+
+class TestUpdateStatisticsFiles:
+    async def test_pages_with_nodes_are_saved(self, tmp_settings):
+        """The nodes of a job are a set: the pages are dumped in JSON mode."""
+        from unittest.mock import AsyncMock
+
+        from app.routers.statistics import _do_update_statistics
+        from app.schemas.oar import JobDetails
+        from app.services.statistics_service import StatisticsService
+
+        stats = StatisticsService(tmp_settings)
+        users = MagicMock()
+        users.get_users.return_value = []
+        experiments = AsyncMock()
+        experiments.get_experiments_total.return_value = {"terminated": 1}
+        experiments.get_experiments.return_value = [
+            JobDetails(id=7, nb_nodes=1, nodes={"m3-1.lille.iot-lab.info"})
+        ]
+
+        await _do_update_statistics(stats, users, experiments)
+
+        page = stats.get_statistics("experiments-0")
+        assert page == [{"id": 7, "nb_nodes": 1, "nodes": ["m3-1.lille.iot-lab.info"]}]
