@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Node command dispatch to site managers."""
 
 import json

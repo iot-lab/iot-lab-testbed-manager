@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """FastAPI dependency factories for services and clients."""
 
 from fastapi import Depends

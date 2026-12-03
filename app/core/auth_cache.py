@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Process-wide cache of the authentications and admin checks.
 
 Every API request carries HTTP Basic credentials, checked against LDAP: a

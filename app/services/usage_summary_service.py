@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Usage summary of the testbed, for the statistics page of the web portal.
 
 Built once a week from the statistics cache (the users and the pages of

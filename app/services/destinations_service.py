@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Destinations of the streamed measures of each user
 
 One JSON file per user (settings.streaming_destinations_file in the user

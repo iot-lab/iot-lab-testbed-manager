@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Coverage tests for users and user routers — error branches and edge cases."""
 
 from unittest.mock import AsyncMock, MagicMock

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Tests for NodesService and _check_cmd_nodes helper."""
 
 from unittest.mock import AsyncMock, MagicMock, patch

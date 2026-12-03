@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Tests for firmware utility functions: detect_format and decode_base64_if_needed."""
 
 import hashlib

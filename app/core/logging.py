@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Logging configuration shared by the application and uvicorn.
 
 Uvicorn installs its own logging config before importing the application; it

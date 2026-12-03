@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Files of a radio measure, as iot-lab-radio writes them, and their checks.
 
 A measure is a directory:

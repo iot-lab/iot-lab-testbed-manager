@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Radio links between the nodes: measures uploaded by the campaigns, and
 what the API answers about them."""
 

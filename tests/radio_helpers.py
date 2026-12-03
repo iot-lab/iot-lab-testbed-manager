@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Radio measures written as iot-lab-radio writes them, for the tests."""
 
 import csv

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Process-wide cache of OAR node (resource) properties.
 
 The testbed inventory (network address, archi, site, ... for every resource)

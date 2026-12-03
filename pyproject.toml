@@ -91,3 +91,10 @@ select = [
 
 [tool.ruff.lint.isort]
 known-first-party = ["app"]
+
+[tool.hatch.envs.reuse]
+detached = true
+dependencies = ["reuse>=5.0"]
+
+[tool.hatch.envs.reuse.scripts]
+lint = "reuse lint"

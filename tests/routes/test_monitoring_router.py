@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Coverage tests for monitoring (profiles) router error branches."""
 
 from unittest.mock import MagicMock

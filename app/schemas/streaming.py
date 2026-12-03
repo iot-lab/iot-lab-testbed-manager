@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Destinations of the streamed measures of a user
 
 The hosted database is the destination `iotlab`, always available. The

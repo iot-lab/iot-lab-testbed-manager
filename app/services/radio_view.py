@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Current view of the radio links of a site, for one radio.
 
 The view is one SQLite file, built from the published measures and only

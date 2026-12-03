@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Serve "/path/" as "/path" without a redirect.
 
 Starlette answers a 307 to the un-slashed path when a route only exists

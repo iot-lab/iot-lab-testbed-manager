@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Smoke tests for all routers — verifies routes are registered and auth is enforced."""
 
 from unittest.mock import AsyncMock, MagicMock

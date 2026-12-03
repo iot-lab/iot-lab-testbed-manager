@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Single-experiment lifecycle: submit, stop, reload, dispatch, scripts, archive."""
 
 import asyncio

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Radio router: links between the nodes of a site, and the measures they
 come from (paths /radio and /sites/{site}/radio)."""
 

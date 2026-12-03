@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Tests for nodes schemas.
 
 Range string, NodesArchi, NodesSite, NodesSites, AliasNodes.

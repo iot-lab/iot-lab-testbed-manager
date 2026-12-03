@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """The current view of the radio links: built from measures, then read."""
 
 from pathlib import Path
