@@ -8,6 +8,7 @@ SPDX-PackageDownloadLocation = "https://github.com/iot-lab/iot-lab-testbed-manag
 [[annotations]]
 path = [
     "**/__init__.py",
+    ".github/**",
     "app/templates/*.j2",
     "tests/.env.test",
     ".dockerignore",
