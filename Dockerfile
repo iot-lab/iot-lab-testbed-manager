@@ -17,6 +17,8 @@ WORKDIR /app
 
 COPY --from=builder /deps /usr/local/lib/python3.12/site-packages/
 COPY app/ ./app/
+# AGPL: the license goes with every copy of the image
+COPY LICENSE NOTICE ./
 
 USER appuser
 
