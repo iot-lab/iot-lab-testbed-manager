@@ -6,6 +6,8 @@ build-backend = "hatchling.build"
 name = "iot-lab-testbed-manager"
 version = "2.0.0"
 requires-python = ">=3.11"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE", "NOTICE"]
 dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",

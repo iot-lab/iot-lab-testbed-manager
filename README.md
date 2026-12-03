@@ -154,3 +154,9 @@ app/
 Monitoring profiles (`/monitoring`) support three `nodearch` values — `m3`, `a8`, and `custom`. All non-m3/a8 hardware (samr21, nrf52dk, arduino-zero, etc.) uses `custom`.
 
 Node resource descriptions and alias experiment filtering use the full `ArchiRadio` enum (`m3:at86rf231`, `samr21:at86rf233`, `nrf52dk:ble`, …). These are distinct concepts.
+
+## License
+
+GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`), see
+[LICENSE](LICENSE) and [NOTICE](NOTICE). A modified version run as a network
+service must offer its source code to the users of the service.
