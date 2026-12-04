@@ -257,7 +257,7 @@ async def get_experiment_streaming_access(
     destinations: DestinationsService = Depends(get_destinations_service),
 ):
     """Experiment token, owner, tenant and destinations of the owner, for
-    the ingest proxy of the streamed measures (streaming admin token)"""
+    the streaming proxy of the measures (streaming admin token)"""
     try:
         token, owner = await service.get_experiment_streaming_token(id)
         return StreamingAccess(

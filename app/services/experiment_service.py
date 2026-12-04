@@ -442,7 +442,7 @@ class ExperimentService:
         return _read_wstoken(self._exp_dir(owner, exp_id))
 
     async def get_experiment_streaming_token(self, exp_id: int) -> tuple[str, str]:
-        """Experiment token and owner, for the ingest proxy (admin)
+        """Experiment token and owner, for the streaming proxy (admin)
 
         Valid from the experiment start until its gateways are stopped: the
         token file exists, whatever the OAR job state (the gateways stream

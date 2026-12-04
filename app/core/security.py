@@ -165,7 +165,7 @@ def require_streaming_proxy(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_optional),
     settings: Settings = Depends(get_settings),
 ) -> None:
-    """The ingest proxy of the streamed measures, authenticated by the
+    """The streaming proxy of the measures, authenticated by the
     shared streaming_admin_token (Bearer): routes giving the experiment
     tokens and the destination secrets of any user. Refused when the token
     is not set."""

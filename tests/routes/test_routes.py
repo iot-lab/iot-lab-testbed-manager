@@ -74,7 +74,7 @@ def as_admin(client):
 
 @pytest.fixture
 def as_proxy(client):
-    """Authenticate requests as the ingest proxy (streaming admin token)."""
+    """Authenticate requests as the streaming proxy (streaming admin token)."""
     app.dependency_overrides[get_settings] = lambda: Settings.model_construct(
         streaming_admin_token="proxy-token"
     )
@@ -941,7 +941,7 @@ def test_get_experiments_offset_empty_when_missing(as_admin):
     assert r.json()["offset"] == []
 
 
-# ─── streaming access (ingest proxy) ──────────────────────────────────────────
+# ─── streaming access (streaming proxy) ───────────────────────────────────────
 
 
 def test_get_experiment_streaming_access(as_proxy):

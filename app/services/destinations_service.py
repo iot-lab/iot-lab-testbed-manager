@@ -6,7 +6,7 @@
 One JSON file per user (settings.streaming_destinations_file in the user
 directory of experiments_home_path), secrets encrypted with
 settings.streaming_secret_key (Fernet). The secrets are never returned to
-the user, only to the ingest proxy (admin).
+the user, only to the streaming proxy (admin).
 """
 
 import json
@@ -84,7 +84,7 @@ class DestinationsService:
     def get_destinations_access(
         self, user_login: str
     ) -> list[StreamingDestinationAccess]:
-        """The destinations with their secrets (ingest proxy). A secret that
+        """The destinations with their secrets (streaming proxy). A secret that
         can't be decrypted (key changed) is left out and logged."""
         result = []
         for d in self._read(user_login).values():

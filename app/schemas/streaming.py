@@ -5,7 +5,7 @@
 
 The hosted database is the destination `iotlab`, always available. The
 others are endpoints of the user receiving InfluxDB line protocol over
-HTTPS; the ingest proxy forwards the measures of the experiments there.
+HTTPS; the streaming proxy forwards the measures of the experiments there.
 """
 
 import re
@@ -78,7 +78,7 @@ class StreamingDestinationInfo(BaseModel):
 
 
 class StreamingDestinationAccess(BaseModel):
-    """A destination with its secret, for the ingest proxy only"""
+    """A destination with its secret, for the streaming proxy only"""
 
     name: str
     url: str

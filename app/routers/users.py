@@ -187,7 +187,7 @@ async def get_user_streaming_destinations(
     login: str,
     service: DestinationsService = Depends(get_destinations_service),
 ):
-    """Destinations of a user with their secrets, for the ingest proxy
+    """Destinations of a user with their secrets, for the streaming proxy
     (destination test, streaming admin token)"""
     try:
         if not login or not re.match(NAME_PATTERN, login):

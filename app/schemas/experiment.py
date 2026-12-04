@@ -155,7 +155,7 @@ class WsToken(BaseModel):
 
 
 class StreamingAccess(BaseModel):
-    """Experiment token and owner, for the ingest proxy of the streamed
+    """Experiment token and owner, for the streaming proxy of the streamed
     measures. account_id: the owner uidNumber (database tenant)."""
 
     token: str

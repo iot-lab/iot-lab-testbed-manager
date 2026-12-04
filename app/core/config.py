@@ -82,7 +82,7 @@ class Settings(BaseSettings):
     # Web
     web_api_url: str
 
-    # Ingest proxy of the streamed measures: admin API (data deletion of
+    # Streaming proxy of the measures: admin API (data deletion of
     # deleted users), disabled when empty. The token also authenticates
     # the proxy (core/security.py require_streaming_proxy)
     streaming_admin_url: str = ""

@@ -143,7 +143,7 @@ class UsersService:
             return None
 
     async def _delete_streamed_data(self, login: str, account_id: int | None) -> None:
-        """Delete the streamed measures of a user (ingest proxy admin API).
+        """Delete the streamed measures of a user (streaming proxy admin API).
 
         Best effort: the database retention removes them anyway.
         """

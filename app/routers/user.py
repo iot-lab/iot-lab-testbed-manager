@@ -94,7 +94,7 @@ async def get_user_streaming(
     ldap_client: LdapClient = Depends(get_ldap_client),
 ):
     """Login and tenant (uidNumber) of the user, for the reads of the
-    streamed measures (ingest proxy, with the user credentials)"""
+    streamed measures (streaming proxy, with the user credentials)"""
     try:
         login = current_user.login or ""
         return StreamingUser(login=login, account_id=ldap_client.get_uid_number(login))

@@ -412,7 +412,7 @@ class TestUsersServiceAsync:
     ):
         from app.services.users_service import UsersService
 
-        tmp_settings.streaming_admin_url = "https://ingest/admin"
+        tmp_settings.streaming_admin_url = "https://streaming-proxy/admin"
         ldap_client.get_user.return_value = User(
             login="alice", email="alice@example.com", status="active"
         )
@@ -428,7 +428,7 @@ class TestUsersServiceAsync:
     async def test_delete_user_deletes_streamed_data(self, tmp_settings, ldap_client):
         from app.services.users_service import UsersService
 
-        tmp_settings.streaming_admin_url = "https://ingest/admin"
+        tmp_settings.streaming_admin_url = "https://streaming-proxy/admin"
         tmp_settings.streaming_admin_token = "admin-token"
         ldap_client.get_user.return_value = User(
             login="alice", email="alice@example.com", status="active"
@@ -438,7 +438,7 @@ class TestUsersServiceAsync:
         with patch("app.services.users_service.RestClient") as rest_class:
             rest_class.return_value.delete = AsyncMock(return_value="")
             await svc.delete_user(User(login="alice"))
-        rest_class.assert_called_once_with("https://ingest/admin")
+        rest_class.assert_called_once_with("https://streaming-proxy/admin")
         rest_class.return_value.delete.assert_awaited_once_with(
             "users/20042", headers={"Authorization": "Bearer admin-token"}
         )
@@ -451,14 +451,14 @@ class TestUsersServiceAsync:
             login="alice", email="alice@example.com", status="active"
         )
         svc = UsersService(ldap_client, tmp_settings)
-        # disabled: no ingest proxy
+        # disabled: no streaming proxy
         with patch("app.services.users_service.RestClient") as rest_class:
             await svc.delete_user(User(login="alice"))
         rest_class.assert_not_called()
         ldap_client.get_uid_number.assert_not_called()
 
         # unknown uidNumber, proxy error: the user is deleted anyway
-        tmp_settings.streaming_admin_url = "https://ingest/admin"
+        tmp_settings.streaming_admin_url = "https://streaming-proxy/admin"
         ldap_client.get_uid_number.side_effect = Exception("no uidNumber")
         with patch("app.services.users_service.RestClient") as rest_class:
             await svc.delete_user(User(login="alice"))
