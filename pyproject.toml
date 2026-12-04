@@ -22,6 +22,9 @@ dependencies = [
     "jinja2>=3.1.0",
     "orjson>=3.10.0",
     "cryptography>=44.0.0",
+    # FastAPI 0.165.1 calls the get_logger of OpenTelemetry with the old
+    # signature: every request fails with 1.46. Remove once FastAPI supports it.
+    "opentelemetry-api<1.46",
 ]
 
 [tool.pytest.ini_options]
