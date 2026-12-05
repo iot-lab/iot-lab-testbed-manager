@@ -1,0 +1,181 @@
+# SPDX-FileCopyrightText: 2026 Inria
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""Valid tokens of each user
+
+One JSON file per user (settings.tokens_file in the user directory of
+experiments_home_path) lists the valid tokens: a token whose jti is absent
+from the file is revoked. The file never contains a token value. Every
+uvicorn worker reads the file again when its mtime changes, so a revocation
+written by one worker is seen by the others at their next request.
+"""
+
+import fcntl
+import json
+import logging
+import os
+import tempfile
+import time
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+
+from app.core.config import Settings
+from app.core.tokens import TokenClaims, issue
+
+logger = logging.getLogger(__name__)
+
+TOUCH_INTERVAL_SECONDS = 3600
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+class TokensService:
+    def __init__(self, settings: Settings):
+        self._settings = settings
+        # login -> (st_mtime_ns of the file, jti of the valid tokens)
+        self._cache: dict[str, tuple[int, frozenset[str]]] = {}
+        # jti -> time.monotonic() of the last write of last_used
+        self._touched: dict[str, float] = {}
+
+    def _file(self, login: str) -> Path:
+        return (
+            Path(self._settings.experiments_home_path)
+            / login
+            / self._settings.tokens_file
+        )
+
+    def _read(self, login: str) -> list[dict]:
+        f = self._file(login)
+        try:
+            return json.loads(f.read_text())
+        except FileNotFoundError:
+            return []
+
+    def _write(self, login: str, records: list[dict]) -> None:
+        f = self._file(login)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        # written to a private file, then renamed: never a partial file
+        fd, tmp = tempfile.mkstemp(dir=f.parent, prefix=f".{f.name}.")
+        try:
+            with os.fdopen(fd, "w") as out:
+                json.dump(records, out)
+            os.replace(tmp, f)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+
+    @contextmanager
+    def _locked(self, login: str) -> Iterator[None]:
+        """Serialize the read-modify-write of the workers (a touch must not
+        undo a revocation)"""
+        f = self._file(login)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with open(f.parent / f".{f.name}.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+    @staticmethod
+    def _live(records: list[dict]) -> list[dict]:
+        now = _now().isoformat()
+        return [r for r in records if r["expires"] is None or r["expires"] > now]
+
+    def create(
+        self,
+        login: str,
+        uid: int,
+        name: str,
+        scopes: frozenset[str],
+        expires: datetime | None,
+        kind: str,
+    ) -> tuple[str, dict]:
+        now = _now()
+        claims = TokenClaims(
+            sub=login,
+            uid=uid,
+            scopes=scopes,
+            jti=str(uuid.uuid4()),
+            kind=kind,
+            name=name,
+            iat=int(now.timestamp()),
+            exp=int(expires.timestamp()) if expires is not None else None,
+            auth_time=int(now.timestamp()),
+        )
+        value = issue(claims, self._settings)
+        record = {
+            "jti": claims.jti,
+            "name": name,
+            "scopes": sorted(scopes),
+            "kind": kind,
+            "created": now.isoformat(),
+            "expires": (expires.astimezone(UTC).isoformat() if expires else None),
+            "last_used": None,
+        }
+        with self._locked(login):
+            self._write(login, [*self._live(self._read(login)), record])
+        return value, dict(record)
+
+    def list(self, login: str) -> list[dict]:
+        return self._live(self._read(login))
+
+    def revoke(self, login: str, jti: str) -> bool:
+        with self._locked(login):
+            records = self._read(login)
+            kept = [r for r in records if r["jti"] != jti]
+            if len(kept) == len(records):
+                return False
+            self._write(login, self._live(kept))
+        self._touched.pop(jti, None)
+        return True
+
+    def revoke_all(self, login: str) -> int:
+        with self._locked(login):
+            records = self._read(login)
+            if not records:
+                return 0
+            self._write(login, [])
+        for r in records:
+            self._touched.pop(r["jti"], None)
+        return len(records)
+
+    def is_valid(self, claims: TokenClaims) -> bool:
+        f = self._file(claims.sub)
+        try:
+            mtime = f.stat().st_mtime_ns
+        except FileNotFoundError:
+            self._cache.pop(claims.sub, None)
+            return False
+        cached = self._cache.get(claims.sub)
+        if cached is None or cached[0] != mtime:
+            try:
+                jtis = frozenset(r["jti"] for r in self._read(claims.sub))
+            except (OSError, ValueError, KeyError):
+                logger.warning("Tokens of %s can't be read", claims.sub)
+                self._cache.pop(claims.sub, None)
+                return False
+            cached = (mtime, jtis)
+            self._cache[claims.sub] = cached
+        return claims.jti in cached[1]
+
+    def touch(self, claims: TokenClaims) -> None:
+        """Set last_used, at most once per hour per token; never raises"""
+        last = self._touched.get(claims.jti)
+        if last is not None and time.monotonic() - last < TOUCH_INTERVAL_SECONDS:
+            return
+        try:
+            with self._locked(claims.sub):
+                records = self._read(claims.sub)
+                for r in records:
+                    if r["jti"] == claims.jti:
+                        r["last_used"] = _now().isoformat()
+                        self._write(claims.sub, self._live(records))
+                        break
+            self._touched[claims.jti] = time.monotonic()
+        except (OSError, ValueError, KeyError) as exc:
+            logger.warning(
+                "last_used of a token of %s not written: %s", claims.sub, exc
+            )

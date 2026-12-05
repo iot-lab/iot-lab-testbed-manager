@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     # Personal tokens and portal session: ES256 JWTs signed with this key
     # (PEM, on one line with literal \\n sequences when passed through an env
     # file). Empty disables the tokens: HTTP Basic only.
+    tokens_file: str = ".iotlab-tokens.json"
     jwt_private_key: str = ""
     jwt_key_id: str = "1"
     jwt_issuer: str = "https://www.iot-lab.info/api"

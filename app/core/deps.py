@@ -16,6 +16,7 @@ from app.services.nodes_service import NodesService
 from app.services.profiles_service import ProfilesService
 from app.services.radio_service import RadioService
 from app.services.statistics_service import StatisticsService
+from app.services.tokens_service import TokensService
 from app.services.users_service import UsersService
 
 
@@ -83,3 +84,15 @@ def get_users_service(
     settings: Settings = Depends(get_settings),
 ) -> UsersService:
     return UsersService(ldap_client, settings)
+
+
+_tokens_services: dict[tuple[str, str], TokensService] = {}
+
+
+def get_tokens_service(settings: Settings = Depends(get_settings)) -> TokensService:
+    """One instance per store in a process: it keeps the mtime cache and the
+    last_used throttle between requests"""
+    key = (settings.experiments_home_path, settings.tokens_file)
+    if key not in _tokens_services:
+        _tokens_services[key] = TokensService(settings)
+    return _tokens_services[key]
