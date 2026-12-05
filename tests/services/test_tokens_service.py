@@ -4,6 +4,7 @@
 """Tests for TokensService."""
 
 import json
+import os
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -148,3 +149,32 @@ def test_expired_records_pruned_on_write(
     _, new = _create(svc, "new")
     assert [r["jti"] for r in svc.list("alice")] == [new["jti"]]
     assert old["jti"] not in path.read_text()
+
+
+def test_revocation_seen_with_same_mtime(settings: Settings) -> None:
+    one = TokensService(settings)
+    two = TokensService(settings)
+    value, record = _create(one)
+    claims = verify(value, settings)
+    path = Path(settings.experiments_home_path) / "alice" / settings.tokens_file
+    assert two.is_valid(claims)
+    before = path.stat().st_mtime_ns
+    assert one.revoke("alice", record["jti"])
+    os.utime(path, ns=(before, before))
+    assert path.stat().st_mtime_ns == before
+    assert not two.is_valid(claims)
+
+
+def test_touch_once_per_hour_across_instances(settings: Settings) -> None:
+    one = TokensService(settings)
+    two = TokensService(settings)
+    value, _ = _create(one)
+    claims = verify(value, settings)
+    path = Path(settings.experiments_home_path) / "alice" / settings.tokens_file
+    one.touch(claims)
+    first = one.list("alice")[0]["last_used"]
+    mtime = path.stat().st_mtime_ns
+    time.sleep(0.01)
+    two.touch(claims)
+    assert path.stat().st_mtime_ns == mtime
+    assert two.list("alice")[0]["last_used"] == first

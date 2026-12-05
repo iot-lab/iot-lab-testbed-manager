@@ -6,7 +6,7 @@
 One JSON file per user (settings.tokens_file in the user directory of
 experiments_home_path) lists the valid tokens: a token whose jti is absent
 from the file is revoked. The file never contains a token value. Every
-uvicorn worker reads the file again when its mtime changes, so a revocation
+uvicorn worker reads the file at each check, so a revocation
 written by one worker is seen by the others at their next request.
 """
 
@@ -37,8 +37,6 @@ def _now() -> datetime:
 class TokensService:
     def __init__(self, settings: Settings):
         self._settings = settings
-        # login -> (st_mtime_ns of the file, jti of the valid tokens)
-        self._cache: dict[str, tuple[int, frozenset[str]]] = {}
         # jti -> time.monotonic() of the last write of last_used
         self._touched: dict[str, float] = {}
 
@@ -143,23 +141,20 @@ class TokensService:
         return len(records)
 
     def is_valid(self, claims: TokenClaims) -> bool:
-        f = self._file(claims.sub)
+        """Read the file at each call: a cache keyed on the mtime can miss a
+        revocation written in the same mtime tick as the previous write"""
         try:
-            mtime = f.stat().st_mtime_ns
-        except FileNotFoundError:
-            self._cache.pop(claims.sub, None)
+            return any(r["jti"] == claims.jti for r in self._read(claims.sub))
+        except (OSError, ValueError, KeyError, TypeError):
+            logger.warning("Tokens of %s can't be read", claims.sub)
             return False
-        cached = self._cache.get(claims.sub)
-        if cached is None or cached[0] != mtime:
-            try:
-                jtis = frozenset(r["jti"] for r in self._read(claims.sub))
-            except (OSError, ValueError, KeyError):
-                logger.warning("Tokens of %s can't be read", claims.sub)
-                self._cache.pop(claims.sub, None)
-                return False
-            cached = (mtime, jtis)
-            self._cache[claims.sub] = cached
-        return claims.jti in cached[1]
+
+    @staticmethod
+    def _recent(last_used: str | None) -> bool:
+        if last_used is None:
+            return False
+        age = _now() - datetime.fromisoformat(last_used)
+        return age.total_seconds() < TOUCH_INTERVAL_SECONDS
 
     def touch(self, claims: TokenClaims) -> None:
         """Set last_used, at most once per hour per token; never raises"""
@@ -171,6 +166,8 @@ class TokensService:
                 records = self._read(claims.sub)
                 for r in records:
                     if r["jti"] == claims.jti:
+                        if self._recent(r["last_used"]):
+                            break
                         r["last_used"] = _now().isoformat()
                         self._write(claims.sub, self._live(records))
                         break
