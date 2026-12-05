@@ -425,6 +425,8 @@ class TestRateLimits:
         assert known.status_code == unknown.status_code == 202
         assert known.json() == unknown.json()
         assert dict(known.headers) == dict(unknown.headers)
+        assert "retry-after" not in known.headers
+        assert "retry-after" not in unknown.headers
         assert mails.call_count == 3
 
     def test_request_twenty_per_client(self, client):
@@ -437,15 +439,15 @@ class TestRateLimits:
         assert r.status_code == 429
         assert 0 < int(r.headers["Retry-After"]) <= 3600
 
-    def test_request_tables_hold_200000_keys(self):
+    def test_request_tables_hold_50000_keys(self):
         from app.core import rate_limit
 
-        assert rate_limit.REQUEST_MAX_KEYS == 200000
+        assert rate_limit.REQUEST_MAX_KEYS == 50000
         for table in (
             rate_limit.RESET_REQUEST_BY_CLIENT,
             rate_limit.RESET_REQUEST_BY_ACCOUNT,
         ):
-            assert table._max_keys == 200000
+            assert table._max_keys == 50000
             assert table._evict is False
 
     def test_full_client_table_202_no_mail(self, client, mails, monkeypatch, caplog):

@@ -76,3 +76,63 @@ def test_throttled_warning(caplog):
         warning.reset()
         assert warning.warn("full %s", "x")
     assert [r.message for r in caplog.records] == ["full x"] * 3
+
+
+class _CountingDict(dict):
+    """The keys of a table, counting its scans"""
+
+    scans = 0
+
+    def items(self):
+        type(self).scans += 1
+        return super().items()
+
+
+def test_full_table_scanned_once_until_a_window_closes():
+    limit = RateLimit(limit=1, window=60, max_keys=1000)
+    with patch(_CLOCK, return_value=0.0):
+        for index in range(1000):
+            assert limit.acquire(f"k{index}").allowed
+    limit._hits = _CountingDict(limit._hits)
+    _CountingDict.scans = 0
+    with patch(_CLOCK, return_value=10.0):
+        assert limit.acquire("new1").full
+        assert _CountingDict.scans == 1
+        # No window closes before 60: no scan for the next new keys
+        for index in range(100):
+            assert limit.acquire(f"new-{index}").full
+        assert _CountingDict.scans == 1
+        # A kept key is still counted without a scan
+        assert limit.acquire("k1") == Decision(allowed=False, retry_after=50)
+        assert _CountingDict.scans == 1
+    with patch(_CLOCK, return_value=60.0):
+        assert limit.acquire("new1").allowed
+        assert _CountingDict.scans == 2
+
+
+def test_evicting_table_scanned_once_until_a_window_closes():
+    limit = RateLimit(limit=1, window=60, max_keys=100, evict=True)
+    with patch(_CLOCK, return_value=0.0):
+        for index in range(100):
+            limit.acquire(f"k{index}")
+    limit._hits = _CountingDict(limit._hits)
+    _CountingDict.scans = 0
+    with patch(_CLOCK, return_value=10.0):
+        for index in range(50):
+            assert limit.acquire(f"new-{index}").allowed
+    assert _CountingDict.scans == 1
+
+
+def test_next_scan_waits_for_the_earliest_window():
+    limit = RateLimit(limit=5, window=60, max_keys=2)
+    with patch(_CLOCK, return_value=0.0):
+        limit.acquire("a")
+    with patch(_CLOCK, return_value=30.0):
+        limit.acquire("b")
+        assert limit.acquire("c").full
+    with patch(_CLOCK, return_value=59.0):
+        assert limit.acquire("c").full
+    with patch(_CLOCK, return_value=60.0):
+        # a closed at 60, b is kept
+        assert limit.acquire("c").allowed
+        assert limit.acquire("d").full

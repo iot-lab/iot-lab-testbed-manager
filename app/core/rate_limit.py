@@ -134,10 +134,16 @@ class RateLimit:
         self._max_keys = max_keys
         self._evict = evict
         self._hits: dict[str, deque[float]] = {}
+        # No window of the table closes before this time: a full table is
+        # not scanned again before it (a scan of a large table takes tens
+        # of ms under the lock, a flood of new keys would repeat it)
+        self._next_prune = 0.0
         self._lock = threading.Lock()
 
     def _prune(self, now: float) -> None:
-        """Drop the keys whose window is over"""
+        """Drop the keys whose window is over, when one may be"""
+        if now < self._next_prune:
+            return
         expired = [
             key
             for key, hits in self._hits.items()
@@ -145,6 +151,12 @@ class RateLimit:
         ]
         for key in expired:
             del self._hits[key]
+        # The kept windows close at the earliest with the least recent last
+        # hit; later hits only move it later
+        self._next_prune = min(
+            (hits[-1] + self._window for hits in self._hits.values() if hits),
+            default=now,
+        )
 
     def _room(self, key: str, now: float) -> bool:
         """Room for the key: kept already, or added after dropping the
@@ -213,8 +225,9 @@ class ThrottledWarning:
             self._last = None
 
 
-# Keys of the request tables: enough for a flood of addresses and accounts
-REQUEST_MAX_KEYS = 200000
+# Keys of the request tables: enough for a flood of addresses and accounts,
+# about 40-50 MB per full table and worker
+REQUEST_MAX_KEYS = 50000
 
 # Password reset requests (mails sent): by client address, and by account
 # (the email or login asked, and the login found). Full of open windows: no
