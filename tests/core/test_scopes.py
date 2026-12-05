@@ -108,6 +108,7 @@ def client(
     firmwares.get_firmwares.return_value = []
     destinations = MagicMock()
     destinations.get_destinations.return_value = []
+    destinations.test_destination = AsyncMock(return_value={"ok": True, "error": None})
     app.dependency_overrides.update(
         {
             get_settings: lambda: settings,
@@ -174,6 +175,16 @@ def test_bearer_read_token_cannot_submit(client, tokens):
 def test_bearer_experiments_token_submits(client, tokens):
     value, _ = _token(tokens, frozenset({"experiments"}))
     assert _submit(client, _bearer(value)).status_code == 200
+
+
+def test_destination_test_scope(client, tokens):
+    path = "/user/streaming/destinations/mylab/test"
+    value, _ = _token(tokens, frozenset({"read", "streaming"}))
+    assert client.post(path, headers=_bearer(value)).status_code == 403
+    value, _ = _token(tokens, frozenset({"destinations"}))
+    r = client.post(path, headers=_bearer(value))
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "error": None}
 
 
 def test_personal_token_never_gets_account(client, tokens):

@@ -15,8 +15,10 @@ import os
 import tempfile
 from pathlib import Path
 
+import httpx
 from cryptography.fernet import Fernet, InvalidToken
 
+from app.clients.rest_client import RestClient, RestClientError
 from app.core.config import Settings
 from app.schemas.streaming import (
     StreamingDestination,
@@ -26,6 +28,17 @@ from app.schemas.streaming import (
 from app.services.profiles_service import ProfilesService
 
 logger = logging.getLogger(__name__)
+
+
+class StreamingProxyError(Exception):
+    """The streaming proxy is not set, can't be reached or refused the call
+
+    unavailable: not set or not reachable (503), else an unexpected answer
+    """
+
+    def __init__(self, message: str, *, unavailable: bool) -> None:
+        super().__init__(message)
+        self.unavailable = unavailable
 
 
 class DestinationsService:
@@ -158,6 +171,42 @@ class DestinationsService:
             )
         del destinations[name]
         self._write(user_login, destinations)
+
+    async def test_destination(self, name: str, user_login: str) -> dict:
+        """Send one test point to a destination of the user, through the
+        streaming proxy admin API: its answer {"ok": bool, "error": str|None}
+
+        :raises FileNotFoundError: unknown destination
+        :raises StreamingProxyError: proxy not set, unreachable or refusing
+        """
+        if name not in self.get_names(user_login):
+            raise FileNotFoundError(f"Destination {name} doesn't exist")
+        if not self._settings.streaming_admin_url:
+            raise StreamingProxyError(
+                "Streaming is not available on this testbed", unavailable=True
+            )
+        try:
+            answer = await RestClient(self._settings.streaming_admin_url).post(
+                f"users/{user_login}/destinations/{name}/test",
+                "",
+                headers={
+                    "Authorization": f"Bearer {self._settings.streaming_admin_token}"
+                },
+            )
+        except RestClientError as exc:
+            if exc.status_code == 404:
+                raise FileNotFoundError(f"Destination {name} doesn't exist") from exc
+            logger.error("Destination test of %s refused: %s", user_login, exc)
+            raise StreamingProxyError(
+                "Destination test refused by the streaming proxy", unavailable=False
+            ) from exc
+        except httpx.HTTPError as exc:
+            logger.error("Streaming proxy unavailable: %s", exc)
+            raise StreamingProxyError(
+                "Streaming proxy unavailable", unavailable=True
+            ) from exc
+        result = json.loads(answer)
+        return {"ok": bool(result.get("ok")), "error": result.get("error")}
 
     def check_profile_destinations(self, names: list[str], user_login: str) -> None:
         """:raises ValueError: a destination of a profile doesn't exist"""

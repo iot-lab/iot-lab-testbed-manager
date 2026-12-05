@@ -138,3 +138,74 @@ def test_secret_not_decrypted(svc, settings):
     # key changed: the destination is left out
     settings.streaming_secret_key = Fernet.generate_key().decode()
     assert [d.name for d in svc.get_destinations_access("alice")] == ["open"]
+
+
+# --- destination test through the streaming proxy ---------------------------
+
+
+@pytest.mark.anyio
+async def test_destination_test(svc, settings):
+    from unittest.mock import AsyncMock, patch
+
+    settings.streaming_admin_url = "https://streaming-proxy/admin"
+    settings.streaming_admin_token = "admin-token"
+    svc.save_destination(_destination(), "alice")
+    with patch("app.services.destinations_service.RestClient") as rest_class:
+        rest_class.return_value.post = AsyncMock(
+            return_value='{"ok": false, "error": "HTTP 401: bad token"}'
+        )
+        result = await svc.test_destination("mylab", "alice")
+    assert result == {"ok": False, "error": "HTTP 401: bad token"}
+    rest_class.assert_called_once_with("https://streaming-proxy/admin")
+    rest_class.return_value.post.assert_awaited_once_with(
+        "users/alice/destinations/mylab/test",
+        "",
+        headers={"Authorization": "Bearer admin-token"},
+    )
+
+
+@pytest.mark.anyio
+async def test_destination_test_errors(svc, settings):
+    from unittest.mock import AsyncMock, patch
+
+    import httpx
+
+    from app.clients.rest_client import RestClientError
+    from app.services.destinations_service import StreamingProxyError
+
+    settings.streaming_admin_url = "https://streaming-proxy/admin"
+    settings.streaming_admin_token = "admin-token"
+    svc.save_destination(_destination(), "alice")
+    with patch("app.services.destinations_service.RestClient") as rest_class:
+        rest_class.return_value.post = AsyncMock()
+        # unknown destination (and an invalid name): no call
+        for name in ("other", ".."):
+            with pytest.raises(FileNotFoundError):
+                await svc.test_destination(name, "alice")
+        rest_class.return_value.post.assert_not_awaited()
+
+        rest_class.return_value.post.side_effect = RestClientError(
+            "404", status_code=404
+        )
+        with pytest.raises(FileNotFoundError):
+            await svc.test_destination("mylab", "alice")
+
+        rest_class.return_value.post.side_effect = RestClientError(
+            "403", status_code=403
+        )
+        with pytest.raises(StreamingProxyError) as info:
+            await svc.test_destination("mylab", "alice")
+        assert not info.value.unavailable
+
+        rest_class.return_value.post.side_effect = httpx.ConnectError("down")
+        with pytest.raises(StreamingProxyError) as info:
+            await svc.test_destination("mylab", "alice")
+        assert info.value.unavailable
+
+    # streaming proxy not set
+    settings.streaming_admin_url = ""
+    with patch("app.services.destinations_service.RestClient") as rest_class:
+        with pytest.raises(StreamingProxyError) as info:
+            await svc.test_destination("mylab", "alice")
+        assert info.value.unavailable
+        rest_class.assert_not_called()

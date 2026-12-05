@@ -18,7 +18,10 @@ from app.core.errors import error_detail
 from app.core.security import require_scopes
 from app.schemas.streaming import StreamingDestination, StreamingDestinationInfo
 from app.schemas.user import NewPassword, StreamingUser, User
-from app.services.destinations_service import DestinationsService
+from app.services.destinations_service import (
+    DestinationsService,
+    StreamingProxyError,
+)
 from app.services.users_service import UsersService
 
 router = APIRouter(prefix="/user", tags=["user"])
@@ -158,6 +161,27 @@ async def delete_streaming_destination(
     """Refused while a profile streams to the destination"""
     try:
         service.delete_destination(name, current_user.login or "")
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.post("/streaming/destinations/{name}/test")
+async def test_streaming_destination(
+    name: str,
+    current_user: User = Depends(require_scopes("destinations")),
+    service: DestinationsService = Depends(get_destinations_service),
+):
+    """Send one test point to a destination (streaming proxy):
+    {"ok": bool, "error": str|null}; 503 without the streaming proxy"""
+    try:
+        return await service.test_destination(name, current_user.login or "")
+    except StreamingProxyError as exc:
+        code = (
+            status.HTTP_503_SERVICE_UNAVAILABLE
+            if exc.unavailable
+            else status.HTTP_502_BAD_GATEWAY
+        )
+        raise HTTPException(code, detail=error_detail(exc))
     except Exception as exc:
         raise _err(exc)
 

@@ -1055,6 +1055,29 @@ def test_streaming_destinations_crud(as_user):
     assert as_user.delete("/user/streaming/destinations/x").status_code == 404
 
 
+def test_streaming_destination_test(as_user):
+    from app.services.destinations_service import StreamingProxyError
+
+    svc = MagicMock()
+    svc.test_destination = AsyncMock(return_value={"ok": True, "error": None})
+    app.dependency_overrides[get_destinations_service] = lambda: svc
+    r = as_user.post("/user/streaming/destinations/mylab/test")
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "error": None}
+    svc.test_destination.assert_awaited_once_with("mylab", "testuser")
+
+    svc.test_destination.side_effect = FileNotFoundError("no")
+    assert as_user.post("/user/streaming/destinations/x/test").status_code == 404
+    svc.test_destination.side_effect = StreamingProxyError("down", unavailable=True)
+    assert as_user.post("/user/streaming/destinations/x/test").status_code == 503
+    svc.test_destination.side_effect = StreamingProxyError("403", unavailable=False)
+    assert as_user.post("/user/streaming/destinations/x/test").status_code == 502
+
+
+def test_streaming_destination_test_no_auth(client):
+    assert client.post("/user/streaming/destinations/mylab/test").status_code == 401
+
+
 def test_streaming_destinations_no_auth(client):
     assert client.get("/user/streaming/destinations").status_code == 401
 
