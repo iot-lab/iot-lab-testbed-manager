@@ -42,6 +42,15 @@ class Settings(BaseSettings):
     statistics_summary_weekday: int = 0
     statistics_summary_hour: int = 5
 
+    # Personal tokens and portal session: ES256 JWTs signed with this key
+    # (PEM, on one line with literal \\n sequences when passed through an env
+    # file). Empty disables the tokens: HTTP Basic only.
+    jwt_private_key: str = ""
+    jwt_key_id: str = "1"
+    jwt_issuer: str = "https://www.iot-lab.info/api"
+    # Secure flag of the session cookie; False only for a local HTTP setup
+    session_cookie_secure: bool = True
+
     # LDAP
     ldap_host: str
     ldap_people_dn: str

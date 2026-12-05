@@ -24,6 +24,7 @@ from app.core.scheduler import (
     update_usage_summary_job,
     weekly_task,
 )
+from app.core.tokens import check_key
 from app.core.trailing_slash import StripTrailingSlashMiddleware
 from app.routers import (
     drawgantt,
@@ -48,6 +49,7 @@ logger = logging.getLogger(__name__)
 @contextlib.asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Warm and periodically refresh the node-properties cache."""
+    check_key(settings)  # logs an error when the key is set but unusable
     oar_client = OarClient(settings)
     cache = get_node_cache()
     loader = oar_client._fetch_resources_properties
