@@ -223,3 +223,28 @@ def test_shorten_never_expiring(svc: TokensService) -> None:
     assert svc.shorten("alice", record["jti"], 60)
     assert svc.list("alice")[0]["expires"] is not None
     assert not svc.shorten("alice", record["jti"], 60)
+
+
+@pytest.mark.parametrize("last_used", [12345, "2026-01-01T00:00:00", "not a date"])
+def test_touch_rewrites_a_bad_last_used(
+    svc: TokensService, settings: Settings, last_used: object
+) -> None:
+    value, _ = _create(svc)
+    claims = verify(value, settings)
+    path = Path(settings.experiments_home_path) / "alice" / settings.tokens_file
+    data = json.loads(path.read_text())
+    data[0]["last_used"] = last_used
+    path.write_text(json.dumps(data))
+    svc.touch(claims)
+    written = svc.list("alice")[0]["last_used"]
+    assert datetime.fromisoformat(written).tzinfo is not None
+
+
+def test_touch_of_a_malformed_store_does_not_raise(
+    svc: TokensService, settings: Settings
+) -> None:
+    value, _ = _create(svc)
+    claims = verify(value, settings)
+    path = Path(settings.experiments_home_path) / "alice" / settings.tokens_file
+    path.write_text(json.dumps(["not a record"]))
+    svc.touch(claims)

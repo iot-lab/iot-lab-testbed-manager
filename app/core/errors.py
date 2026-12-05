@@ -64,6 +64,21 @@ def _log_http_exception(request: Request, exc: StarletteHTTPException) -> None:
         logger.info("%s -> %d %s", where, exc.status_code, exc.detail)
 
 
+def _challenge(
+    request: Request, headers: dict[str, str] | None
+) -> dict[str, str] | None:
+    """A request of a script (X-Requested-With: XMLHttpRequest, sent by the
+    portal) gets a Bearer challenge instead of Basic: the browser would show
+    its native Basic prompt (an expired session cookie, a wrong password)"""
+    if (
+        headers
+        and headers.get("WWW-Authenticate", "").startswith("Basic")
+        and request.headers.get("x-requested-with", "").lower() == "xmlhttprequest"
+    ):
+        return {**headers, "WWW-Authenticate": "Bearer"}
+    return headers
+
+
 async def http_exception_handler(
     request: Request, exc: StarletteHTTPException
 ) -> JSONResponse:
@@ -71,7 +86,7 @@ async def http_exception_handler(
     return JSONResponse(
         status_code=exc.status_code,
         content=error_body(exc.status_code, _message(exc.detail)),
-        headers=exc.headers,
+        headers=_challenge(request, exc.headers),
     )
 
 

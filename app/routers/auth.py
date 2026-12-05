@@ -27,7 +27,7 @@ from app.clients.ldap_client import (
     LdapException,
     LdapUnavailableError,
 )
-from app.core.access_log import AUTH_SCHEME
+from app.core.access_log import AUTH_LOGIN, AUTH_SCHEME
 from app.core.config import Settings, get_settings
 from app.core.deps import get_ldap_client, get_tokens_service
 from app.core.rate_limit import get_login_limiter
@@ -90,6 +90,9 @@ def _login(
     LDAP bind, never the auth cache"""
     _rate_limit(request, login, ldap_client)
     user = authenticate_password(login, password, ldap_client, cached=False)
+    # for the access log, as app.core.security records an authentication
+    setattr(request.state, AUTH_LOGIN, user.login or login)
+    setattr(request.state, AUTH_SCHEME, "password")
     return user, _uid(ldap_client, user.login or login)
 
 
@@ -146,7 +149,7 @@ def _create(
     scopes = _scopes(body.scopes, login, ldap_client)
     value, record = tokens.create(login, uid, body.name, scopes, expires, "personal")
     logger.info(
-        "Token %s (%s) of %s created, scopes %s, expires %s",
+        "Token %s (%r) of %s created, scopes %s, expires %s",
         record["jti"],
         body.name,
         login,

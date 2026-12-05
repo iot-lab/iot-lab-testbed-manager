@@ -173,3 +173,24 @@ def test_bad_key_behaves_as_disabled() -> None:
     bad = get_settings().model_copy(update={"jwt_private_key": "not a key"})
     with pytest.raises(InvalidToken):
         verify("a.b.c", bad)
+
+
+def test_unsupported_key_algorithm_disables_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A key of an algorithm cryptography can't load: tokens disabled, the
+    server starts"""
+    from cryptography.exceptions import UnsupportedAlgorithm
+
+    from app.core import tokens
+
+    def unsupported(*args: object, **kwargs: object) -> None:
+        raise UnsupportedAlgorithm("unsupported")
+
+    monkeypatch.setattr(tokens.serialization, "load_pem_private_key", unsupported)
+    tokens._load_key.cache_clear()
+    settings = get_settings().model_copy(update={"jwt_private_key": "x-unsupported"})
+    try:
+        assert tokens.check_key(settings) is False
+    finally:
+        tokens._load_key.cache_clear()

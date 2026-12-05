@@ -184,9 +184,14 @@ class TokensService:
 
     @staticmethod
     def _recent(last_used: str | None) -> bool:
+        """Touched within the hour; False when last_used is missing or not
+        an aware ISO date (the touch writes a valid one)"""
         if last_used is None:
             return False
-        age = _now() - datetime.fromisoformat(last_used)
+        try:
+            age = _now() - datetime.fromisoformat(last_used)
+        except (TypeError, ValueError):
+            return False
         return age.total_seconds() < TOUCH_INTERVAL_SECONDS
 
     def touch(self, claims: TokenClaims) -> None:
@@ -205,7 +210,7 @@ class TokensService:
                         self._write(claims.sub, self._live(records))
                         break
             self._touched[claims.jti] = time.monotonic()
-        except (OSError, ValueError, KeyError) as exc:
+        except (OSError, ValueError, KeyError, TypeError) as exc:
             logger.warning(
                 "last_used of a token of %s not written: %s", claims.sub, exc
             )

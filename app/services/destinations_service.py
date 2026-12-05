@@ -14,6 +14,7 @@ import logging
 import os
 import tempfile
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
@@ -187,7 +188,7 @@ class DestinationsService:
             )
         try:
             answer = await RestClient(self._settings.streaming_admin_url).post(
-                f"users/{user_login}/destinations/{name}/test",
+                f"users/{quote(user_login, safe='')}/destinations/{name}/test",
                 "",
                 headers={
                     "Authorization": f"Bearer {self._settings.streaming_admin_token}"
@@ -205,7 +206,15 @@ class DestinationsService:
             raise StreamingProxyError(
                 "Streaming proxy unavailable", unavailable=True
             ) from exc
-        result = json.loads(answer)
+        try:
+            result = json.loads(answer)
+        except ValueError:
+            result = None
+        if not isinstance(result, dict):
+            logger.error("Destination test of %s: unexpected proxy answer", user_login)
+            raise StreamingProxyError(
+                "Unexpected answer of the streaming proxy", unavailable=False
+            )
         return {"ok": bool(result.get("ok")), "error": result.get("error")}
 
     def check_profile_destinations(self, names: list[str], user_login: str) -> None:

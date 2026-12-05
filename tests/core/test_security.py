@@ -133,5 +133,16 @@ class TestIsOptionalAdmin:
         ldap = _ldap()
         ldap.bind_user.side_effect = LdapUnavailableError("LDAP server down")
         with caplog.at_level(logging.ERROR, logger="app.core.security"):
-            assert is_optional_admin(_credentials(), ldap) is False
+            assert (
+                is_optional_admin(
+                    request=MagicMock(),
+                    iotlab_session=None,
+                    credentials=_credentials(),
+                    bearer=None,
+                    ldap_client=ldap,
+                    settings=MagicMock(),
+                    tokens=MagicMock(),
+                )
+                is False
+            )
         assert "LDAP server down" in caplog.text

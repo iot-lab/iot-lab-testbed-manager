@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 import jwt
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
@@ -46,7 +47,7 @@ def _load_key(pem: str) -> ec.EllipticCurvePrivateKey | None:
         key = serialization.load_pem_private_key(
             pem.replace("\\n", "\n").encode(), password=None
         )
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, UnsupportedAlgorithm) as exc:
         logger.error("JWT_PRIVATE_KEY cannot be loaded, tokens disabled: %s", exc)
         return None
     if not isinstance(key, ec.EllipticCurvePrivateKey) or not isinstance(

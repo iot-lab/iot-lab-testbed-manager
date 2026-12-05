@@ -351,15 +351,39 @@ def is_current_user_admin(
 
 
 def is_optional_admin(
+    request: Request,
+    iotlab_session: str | None = Cookie(None),
     credentials: HTTPBasicCredentials | None = Depends(_basic_optional),
+    bearer: HTTPAuthorizationCredentials | None = Depends(_bearer_optional),
     ldap_client: LdapClient = Depends(get_ldap_client),
+    settings: Settings = Depends(get_settings),
+    tokens: TokensService = Depends(get_tokens_service),
 ) -> bool:
     """Return True only for valid admin credentials; never raises.
 
     Used by endpoints that allow anonymous access but behave differently for
     admins (e.g. public self-registration creates inactive accounts, while an
-    admin creates active ones).
+    admin creates active ones). The credentials of get_current_user: the
+    portal session, a personal token with the admin scope or a Basic
+    password, then the admin group. Credentials that are not valid (a stale
+    cookie of the portal included) mean anonymous: False, never 401.
     """
+    try:
+        token_user = get_token_user(
+            request, iotlab_session, credentials, bearer, ldap_client, settings, tokens
+        )
+    except HTTPException:
+        return False
+    if token_user is not None:
+        if not _has_admin_scope(token_user):
+            return False
+        try:
+            return _is_admin(ldap_client, token_user.login or "")
+        except Exception:  # noqa: BLE001 - degrade to anonymous on LDAP errors
+            logger.warning(
+                "Admin lookup failed for %s", token_user.login, exc_info=True
+            )
+            return False
     if credentials is None:
         return False
     login = credentials.username

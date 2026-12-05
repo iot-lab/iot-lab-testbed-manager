@@ -413,3 +413,77 @@ def test_access_log_refused_token_keeps_claimed_scheme(client, caplog):
     line = _access_line(caplog)
     assert '" 401 ' in line
     assert ' - bearer "testclient"' in line
+
+
+def _create_users(client: TestClient, users_service: MagicMock, **kwargs):
+    """POST /users (single account), the status the route gave it"""
+    users_service.create_user = AsyncMock(
+        side_effect=lambda user, **_: user.model_copy()
+    )
+    r = client.post("/users", json={"login": "carol", "email": "c@b.fr"}, **kwargs)
+    assert r.status_code == 200
+    return users_service.create_user.await_args.args[0].status
+
+
+def test_admin_session_creates_active_accounts(client, tokens, ldap, users_service):
+    """The portal of an admin creates accounts with its session cookie"""
+    ldap.is_user_admin.return_value = True
+    value, _ = _token(tokens, frozenset(), kind="session")
+    client.cookies.set(SESSION_COOKIE, value)
+    assert _create_users(client, users_service) == "active"
+    users_service.create_users_bulk = AsyncMock(side_effect=lambda users: users)
+    r = client.post("/users?nbusers=2", json={"login": "test"})
+    assert r.status_code == 200
+    assert [u["login"] for u in r.json()] == ["test1", "test2"]
+
+
+def test_user_session_creates_inactive_account(client, tokens, ldap, users_service):
+    value, _ = _token(tokens, frozenset(), kind="session")
+    client.cookies.set(SESSION_COOKIE, value)
+    assert _create_users(client, users_service) == "inactive"
+    assert client.post("/users?nbusers=2", json={"login": "t"}).status_code == 405
+
+
+def test_stale_session_signup_is_anonymous(client, tokens, ldap, users_service):
+    """A revoked or garbage cookie on the signup path: anonymous, never 401"""
+    ldap.is_user_admin.return_value = True
+    value, record = _token(tokens, frozenset(), kind="session")
+    tokens.revoke("alice", record["jti"])
+    client.cookies.set(SESSION_COOKIE, value)
+    assert _create_users(client, users_service) == "inactive"
+    client.cookies.set(SESSION_COOKIE, "garbage")
+    assert _create_users(client, users_service) == "inactive"
+
+
+def test_admin_token_creates_accounts_with_admin_scope_only(
+    client, tokens, ldap, users_service
+):
+    ldap.is_user_admin.return_value = True
+    value, _ = _token(tokens, frozenset({"read", "admin"}))
+    assert _create_users(client, users_service, headers=_bearer(value)) == "active"
+    value, _ = _token(tokens, frozenset({"read"}))
+    assert _create_users(client, users_service, headers=_bearer(value)) == "inactive"
+
+
+def test_xhr_without_credentials_gets_no_basic_challenge(client, ldap):
+    """The portal (X-Requested-With) never triggers the browser's Basic
+    prompt; other clients keep the Basic challenge"""
+    xhr = {"X-Requested-With": "XMLHttpRequest"}
+    r = client.get("/nodes", headers=xhr)
+    assert r.status_code == 401
+    assert r.headers["WWW-Authenticate"] == "Bearer"
+    ldap.bind_user.side_effect = LdapException("Authentication failed")
+    r = client.get("/nodes", headers={**xhr, **_basic("alice", "wrong")})
+    assert r.status_code == 401
+    assert r.headers["WWW-Authenticate"] == "Bearer"
+    r = client.get("/nodes", headers=_basic("alice", "wrong"))
+    assert r.headers["WWW-Authenticate"] == "Basic"
+    assert client.get("/nodes").headers["WWW-Authenticate"] == "Basic"
+
+
+def test_xhr_keeps_the_bearer_error_challenge(client):
+    r = client.get(
+        "/nodes",
+        headers={"X-Requested-With": "XMLHttpRequest", **_bearer("not-a-token")},
+    )
+    assert r.headers["WWW-Authenticate"] == 'Bearer error="invalid_token"'

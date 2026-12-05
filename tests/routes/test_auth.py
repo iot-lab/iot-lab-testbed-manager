@@ -4,6 +4,7 @@
 """Tests for the endpoints of the personal tokens and of the portal session."""
 
 import base64
+import logging
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -131,6 +132,10 @@ def _use(client: TestClient, value: str) -> None:
     the path /api, the test client calls the routes without it)"""
     client.cookies.clear()
     client.cookies.set(SESSION_COOKIE, value)
+
+
+def _access_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "app.access"]
 
 
 def _login(client: TestClient):
@@ -573,6 +578,52 @@ def test_session_cookie_refuses_foreign_origin(client, tokens, ldap):
     assert r.status_code == 403
     r = https.put("/user", json=body, headers={"Origin": "https://testserver"})
     assert r.status_code == 200
+
+
+def test_session_origin_behind_uvicorn_proxy_headers(client, tokens):
+    """Behind Apache: uvicorn's ProxyHeadersMiddleware of a trusted client
+    gives the scheme of X-Forwarded-Proto, the Host header is kept"""
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    value = _login(client).cookies[SESSION_COOKIE]
+    proxied = TestClient(
+        ProxyHeadersMiddleware(app, trusted_hosts="testclient"),
+        base_url="http://iot-lab.example",
+    )
+    _use(proxied, value)
+    body = {"city": "Grenoble"}
+    forwarded = {"X-Forwarded-Proto": "https", "X-Forwarded-For": "192.0.2.1"}
+    r = proxied.put(
+        "/user", json=body, headers={**forwarded, "Origin": "https://iot-lab.example"}
+    )
+    assert r.status_code == 200
+    r = proxied.put(
+        "/user", json=body, headers={**forwarded, "Origin": "https://evil.example"}
+    )
+    assert r.status_code == 403
+    r = proxied.put(
+        "/user", json=body, headers={**forwarded, "Origin": "http://iot-lab.example"}
+    )
+    assert r.status_code == 403
+
+
+def test_logins_logged_with_scheme_password(client, caplog):
+    with caplog.at_level(logging.INFO, logger="app.access"):
+        assert _ask_token(client).status_code == 200
+        token_line = _access_lines(caplog)[-1]
+        assert _login(client).status_code == 200
+        session_line = _access_lines(caplog)[-1]
+    assert '"POST /auth/token" 200' in token_line
+    assert ' alice password "testclient"' in token_line
+    assert '"POST /auth/session" 200' in session_line
+    assert ' alice password "testclient"' in session_line
+    assert "secret" not in caplog.text
+
+
+def test_token_name_logged_quoted(client, caplog):
+    with caplog.at_level(logging.INFO, logger="app.routers.auth"):
+        assert _ask_token(client, name="ci\nforged line").status_code == 200
+    assert "('ci\\nforged line')" in caplog.text
 
 
 def test_foreign_origin_with_basic_not_refused(client):

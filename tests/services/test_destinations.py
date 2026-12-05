@@ -209,3 +209,35 @@ async def test_destination_test_errors(svc, settings):
             await svc.test_destination("mylab", "alice")
         assert info.value.unavailable
         rest_class.assert_not_called()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("answer", ["<html>bad gateway</html>", "[]", '"ok"', ""])
+async def test_destination_test_unexpected_answer(svc, settings, answer):
+    """Not a JSON object: an unexpected answer of the proxy (502)"""
+    from unittest.mock import AsyncMock, patch
+
+    from app.services.destinations_service import StreamingProxyError
+
+    settings.streaming_admin_url = "https://streaming-proxy/admin"
+    settings.streaming_admin_token = "admin-token"
+    svc.save_destination(_destination(), "alice")
+    with patch("app.services.destinations_service.RestClient") as rest_class:
+        rest_class.return_value.post = AsyncMock(return_value=answer)
+        with pytest.raises(StreamingProxyError) as info:
+            await svc.test_destination("mylab", "alice")
+    assert not info.value.unavailable
+
+
+@pytest.mark.anyio
+async def test_destination_test_quotes_the_login(svc, settings):
+    from unittest.mock import AsyncMock, patch
+
+    settings.streaming_admin_url = "https://streaming-proxy/admin"
+    settings.streaming_admin_token = "admin-token"
+    svc.save_destination(_destination(), "a?b#c")
+    with patch("app.services.destinations_service.RestClient") as rest_class:
+        rest_class.return_value.post = AsyncMock(return_value='{"ok": true}')
+        await svc.test_destination("mylab", "a?b#c")
+    path = rest_class.return_value.post.await_args.args[0]
+    assert path == "users/a%3Fb%23c/destinations/mylab/test"
