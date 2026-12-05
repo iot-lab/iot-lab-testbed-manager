@@ -76,17 +76,32 @@ def users_service() -> MagicMock:
     return service
 
 
+async def _of_bob(id: int, login: str, admin: bool) -> dict:
+    """Experiment 7 of bob: refused to another user unless admin"""
+    if login != "bob" and not admin:
+        raise PermissionError(f"Experiment {id} is not yours")
+    return {"id": id}
+
+
+@pytest.fixture
+def experiment_service() -> MagicMock:
+    service = MagicMock()
+    service.submit_experiment = AsyncMock(return_value={"id": 1})
+    service.stop_experiment = AsyncMock(side_effect=_of_bob)
+    service.get_experiment_wstoken = AsyncMock(side_effect=_of_bob)
+    return service
+
+
 @pytest.fixture
 def client(
     settings: Settings,
     tokens: TokensService,
     ldap: MagicMock,
     users_service: MagicMock,
+    experiment_service: MagicMock,
 ) -> Iterator[TestClient]:
     experiments = MagicMock()
     experiments.get_nodes = AsyncMock(return_value=[])
-    experiment = MagicMock()
-    experiment.submit_experiment = AsyncMock(return_value={"id": 1})
     profiles = MagicMock()
     profiles.get_profiles.return_value = []
     firmwares = MagicMock()
@@ -100,7 +115,7 @@ def client(
             get_ldap_client: lambda: ldap,
             get_users_service: lambda: users_service,
             get_experiments_service: lambda: experiments,
-            get_experiment_service: lambda: experiment,
+            get_experiment_service: lambda: experiment_service,
             get_profiles_service: lambda: profiles,
             get_firmware_service: lambda: firmwares,
             get_destinations_service: lambda: destinations,
@@ -295,12 +310,58 @@ def test_admin_route_needs_admin_scope(client, tokens, ldap):
     assert client.get("/groups", headers=_bearer(value)).status_code == 403
 
 
+@pytest.mark.parametrize("scopes", [{"experiments"}, {"experiments", "read"}])
+def test_admin_token_without_admin_scope_has_no_admin_rights(
+    client, tokens, ldap, experiment_service, scopes
+):
+    ldap.is_user_admin.return_value = True
+    value, _ = _token(tokens, frozenset(scopes))
+    assert client.delete("/experiments/7", headers=_bearer(value)).status_code == 403
+    assert client.get("/experiments/7/token", headers=_bearer(value)).status_code == 403
+    experiment_service.stop_experiment.assert_awaited_once_with(7, "alice", False)
+
+
+def test_admin_token_with_admin_scope_is_admin(
+    client, tokens, ldap, experiment_service
+):
+    ldap.is_user_admin.return_value = True
+    value, _ = _token(tokens, frozenset({"experiments", "admin"}))
+    assert client.delete("/experiments/7", headers=_bearer(value)).status_code == 200
+    assert client.get("/experiments/7/token", headers=_bearer(value)).status_code == 200
+    experiment_service.stop_experiment.assert_awaited_once_with(7, "alice", True)
+
+
+def test_admin_password_is_admin(client, ldap, experiment_service):
+    ldap.is_user_admin.return_value = True
+    r = client.delete("/experiments/7", headers=_basic("alice", "secret"))
+    assert r.status_code == 200
+    experiment_service.stop_experiment.assert_awaited_once_with(7, "alice", True)
+
+
+def _access_line(caplog) -> str:
+    return [r.getMessage() for r in caplog.records if r.name == "app.access"][-1]
+
+
+def test_access_log_scheme_basic(client, caplog):
+    with caplog.at_level(logging.INFO, logger="app.access"):
+        client.get("/nodes", headers=_basic("alice", "secret"))
+    assert ' alice basic "testclient"' in _access_line(caplog)
+    assert "secret" not in caplog.text
+
+
+def test_access_log_scheme_basic_token(client, tokens, caplog):
+    value, _ = _token(tokens, frozenset({"read"}))
+    with caplog.at_level(logging.INFO, logger="app.access"):
+        client.get("/nodes", headers=_basic("alice", value))
+    assert ' alice basic-token "testclient"' in _access_line(caplog)
+    assert value not in caplog.text
+
+
 def test_access_log_scheme_bearer(client, tokens, caplog):
     value, _ = _token(tokens, frozenset({"read"}))
     with caplog.at_level(logging.INFO, logger="app.access"):
         client.get("/nodes", headers=_bearer(value))
-    lines = [r.getMessage() for r in caplog.records if r.name == "app.access"]
-    assert " bearer " in lines[-1]
+    assert ' alice bearer "testclient"' in _access_line(caplog)
     assert value not in caplog.text
 
 
@@ -309,6 +370,35 @@ def test_access_log_scheme_cookie(client, tokens, caplog):
     client.cookies.set(SESSION_COOKIE, value)
     with caplog.at_level(logging.INFO, logger="app.access"):
         client.get("/nodes")
-    lines = [r.getMessage() for r in caplog.records if r.name == "app.access"]
-    assert " cookie " in lines[-1]
+    assert ' alice cookie "testclient"' in _access_line(caplog)
     assert value not in caplog.text
+
+
+def test_access_log_cookie_and_bearer_logs_the_cookie(client, tokens, caplog):
+    """The valid cookie decides (first in the order), not the header"""
+    session, _ = _token(tokens, frozenset(), kind="session")
+    bearer, _ = _token(tokens, frozenset({"read"}))
+    client.cookies.set(SESSION_COOKIE, session)
+    with caplog.at_level(logging.INFO, logger="app.access"):
+        client.get("/nodes", headers=_bearer(bearer))
+    assert ' alice cookie "testclient"' in _access_line(caplog)
+
+
+def test_access_log_stale_cookie_and_bearer_logs_bearer(client, tokens, caplog):
+    """A revoked cookie is ignored with a header: the Bearer decides"""
+    session, record = _token(tokens, frozenset(), kind="session")
+    tokens.revoke("alice", record["jti"])
+    bearer, _ = _token(tokens, frozenset({"read"}))
+    client.cookies.set(SESSION_COOKIE, session)
+    with caplog.at_level(logging.INFO, logger="app.access"):
+        r = client.get("/nodes", headers=_bearer(bearer))
+    assert r.status_code == 200
+    assert ' alice bearer "testclient"' in _access_line(caplog)
+
+
+def test_access_log_refused_token_keeps_claimed_scheme(client, caplog):
+    with caplog.at_level(logging.INFO, logger="app.access"):
+        client.get("/nodes", headers=_bearer("not-a-token"))
+    line = _access_line(caplog)
+    assert '" 401 ' in line
+    assert ' - bearer "testclient"' in line

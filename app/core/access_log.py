@@ -11,12 +11,16 @@ application. This middleware replaces it with one line per HTTP request (wrapped
     <client> "<METHOD> <path>?<query>" <status> <duration>ms <login>
         <scheme> "<user-agent>"
 
-The login is the one claimed in the Basic authorization header; whether it
-authenticated shows in the status (401 when it did not). The scheme is the
-one of the authorization header (basic, bearer, other), cookie for the
-session cookie of the portal without that header, or none: with the
-User-Agent, it tells which clients still send a password before the tokens.
-A token is never written, nor the login it claims (verified later).
+Once a request is authenticated, the login and the scheme are the verified
+ones that app.core.security records on the request state (AUTH_LOGIN,
+AUTH_SCHEME): basic (a password), basic-token (a token in the Basic password
+field), bearer, cookie (the portal session). With the User-Agent, they
+measure per user the migration from the passwords to the tokens.
+Otherwise (a public route, a refused authentication) they are the ones
+claimed by the request: the scheme of the authorization header (basic,
+bearer, other), cookie for the session cookie without that header, or none,
+and the login of a Basic header; whether it authenticated shows in the
+status (401 when it did not). A token or a password is never written.
 The login and the User-Agent come from the client: they are escaped
 (printable ASCII kept, the rest as \\xNN) so that they can't forge fields or
 lines, and the User-Agent is cut to USER_AGENT_MAX characters.
@@ -35,6 +39,9 @@ logger = logging.getLogger("app.access")
 USER_AGENT_MAX = 200
 _SCHEME = re.compile(rb"[A-Za-z0-9-]{1,20}")
 SESSION_COOKIE = b"iotlab_session"
+# Keys of the request state set by the authentication
+AUTH_LOGIN = "auth_login"
+AUTH_SCHEME = "auth_scheme"
 
 
 def _header(scope: Scope, name: bytes) -> bytes | None:
@@ -107,6 +114,8 @@ class AccessLogMiddleware:
             return
         started = time.monotonic()
         status_code = 500
+        # The dict behind request.state, filled by the authentication
+        state = scope.setdefault("state", {})
 
         async def send_wrapper(message: Message) -> None:
             nonlocal status_code
@@ -121,6 +130,9 @@ class AccessLogMiddleware:
             query = scope.get("query_string", b"").decode("latin-1")
             target = f"{path}?{query}" if query else path
             scheme, login = _authorization(scope)
+            if state.get(AUTH_SCHEME):
+                scheme = str(state[AUTH_SCHEME])
+                login = _escape(str(state.get(AUTH_LOGIN) or "-"), quoted=False)
             logger.info(
                 '%s "%s %s" %d %.0fms %s %s %s',
                 _client(scope),

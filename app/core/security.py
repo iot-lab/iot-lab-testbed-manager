@@ -5,7 +5,7 @@ import logging
 import secrets
 from collections.abc import Callable
 
-from fastapi import Cookie, Depends, HTTPException, status
+from fastapi import Cookie, Depends, HTTPException, Request, status
 from fastapi.security import (
     HTTPAuthorizationCredentials,
     HTTPBasic,
@@ -19,6 +19,7 @@ from app.clients.ldap_client import (
     LdapException,
     LdapUnavailableError,
 )
+from app.core.access_log import AUTH_LOGIN, AUTH_SCHEME
 from app.core.auth_cache import get_auth_cache
 from app.core.config import Settings, get_settings
 from app.core.deps import get_ldap_client, get_tokens_service
@@ -88,7 +89,17 @@ def _token_account(claims: TokenClaims, ldap_client: LdapClient) -> User:
     return user
 
 
+def _record(request: Request | None, login: str, scheme: str) -> None:
+    """The verified login and the scheme that authenticated the request,
+    for the access log (never the token nor the password)"""
+    if request is not None:
+        setattr(request.state, AUTH_LOGIN, login)
+        setattr(request.state, AUTH_SCHEME, scheme)
+
+
 def _token_user(
+    request: Request,
+    scheme: str,
     claims: TokenClaims,
     kind: str,
     ldap_client: LdapClient,
@@ -102,10 +113,12 @@ def _token_user(
     user = _token_account(claims, ldap_client)
     scopes = None if kind == "session" else claims.scopes - FORBIDDEN_IN_TOKENS
     tokens.touch(claims)
+    _record(request, claims.sub, scheme)
     return user.model_copy(update={"scopes": scopes})
 
 
 def get_token_user(
+    request: Request,
     iotlab_session: str | None = Cookie(None),
     basic: HTTPBasicCredentials | None = Depends(_basic_optional),
     bearer: HTTPAuthorizationCredentials | None = Depends(_bearer_optional),
@@ -131,7 +144,9 @@ def get_token_user(
                 raise _invalid_token()
         else:
             try:
-                return _token_user(claims, "session", ldap_client, tokens)
+                return _token_user(
+                    request, "cookie", claims, "session", ldap_client, tokens
+                )
             except HTTPException:
                 if not has_header:
                     raise
@@ -140,7 +155,7 @@ def get_token_user(
             claims = verify(bearer.credentials, settings)
         except InvalidToken:
             raise _invalid_token()
-        return _token_user(claims, "personal", ldap_client, tokens)
+        return _token_user(request, "bearer", claims, "personal", ldap_client, tokens)
     if basic is not None and _looks_like_token(basic.password):
         try:
             claims = verify(basic.password, settings)
@@ -149,7 +164,9 @@ def get_token_user(
             return None
         if claims.sub != basic.username:
             raise _invalid_token()
-        return _token_user(claims, "personal", ldap_client, tokens)
+        return _token_user(
+            request, "basic-token", claims, "personal", ldap_client, tokens
+        )
     return None
 
 
@@ -157,10 +174,13 @@ def get_current_user(
     credentials: HTTPBasicCredentials | None = Depends(_basic_optional),
     ldap_client: LdapClient = Depends(get_ldap_client),
     token_user: User | None = Depends(get_token_user),
+    request: Request = None,  # type: ignore[assignment]
 ) -> User:
     """The authenticated user: by a token (get_token_user), else by a Basic
-    password bound to LDAP (scopes None: every right of the user)."""
-    # isinstance: when called directly, token_user is the Depends default
+    password bound to LDAP (scopes None: every right of the user).
+
+    FastAPI always passes the request; the defaults of token_user and
+    request only serve direct calls (unit tests), hence the checks."""
     if isinstance(token_user, User):
         return token_user
     if credentials is None:
@@ -174,6 +194,7 @@ def get_current_user(
     cache = get_auth_cache()
     cached = cache.get_user(login, password)
     if cached is not None:
+        _record(request, cached.login or login, "basic")
         return cached
     try:
         resolved = ldap_client.resolve_login(login)
@@ -185,6 +206,7 @@ def get_current_user(
         logger.info("Authentication refused for %s: %s", login, exc)
         raise _invalid_credentials()
     cache.put_user(login, password, user)
+    _record(request, user.login or login, "basic")
     return user
 
 
@@ -265,8 +287,11 @@ def is_current_user_admin(
 
     For routes open to every user where admins may act on other users'
     experiments (the Java resources computed isUserInRole(ADMIN) and passed it
-    to the service). Never raises: an LDAP failure means "not admin".
+    to the service). Never raises: an LDAP failure means "not admin", so
+    does a personal token without the admin scope.
     """
+    if not _has_admin_scope(current_user):
+        return False
     try:
         return _is_admin(ldap_client, current_user.login or "")
     except Exception:  # noqa: BLE001 - degrade to a regular user on LDAP errors
