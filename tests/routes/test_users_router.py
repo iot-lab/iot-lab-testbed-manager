@@ -115,38 +115,6 @@ class TestSendUsersEmail:
         assert r.status_code == 500
 
 
-class TestResetPassword:
-    def test_500_on_exception(self, client):
-        svc = MagicMock()
-        svc.get_user.return_value = _USER
-        svc.reset_password = AsyncMock(side_effect=RuntimeError("smtp error"))
-        app.dependency_overrides[get_users_service] = lambda: svc
-        r = client.post("/users/reset_password", json={"login": "alice"})
-        assert r.status_code == 500
-
-    def test_user_not_found(self, client):
-        svc = MagicMock()
-        svc.get_user.side_effect = FileNotFoundError("not found")
-        app.dependency_overrides[get_users_service] = lambda: svc
-        r = client.post("/users/reset_password", json={"login": "nobody"})
-        assert r.status_code == 404
-
-    def test_by_email_as_the_portal_sends_it(self, client):
-        svc = MagicMock()
-        svc.reset_password = AsyncMock(return_value=None)
-        app.dependency_overrides[get_users_service] = lambda: svc
-        r = client.post("/users/reset_password", json={"email": "alice@example.org"})
-        assert r.status_code == 200
-        svc.get_user.assert_not_called()
-        assert svc.reset_password.call_args[0][0].email == "alice@example.org"
-
-    def test_missing_identifier_is_400(self, client):
-        svc = MagicMock()
-        app.dependency_overrides[get_users_service] = lambda: svc
-        r = client.post("/users/reset_password", json={})
-        assert r.status_code == 400
-
-
 class TestCreateUser:
     def test_400_on_value_error(self, as_admin):
         svc = MagicMock()

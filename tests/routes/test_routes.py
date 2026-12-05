@@ -646,21 +646,6 @@ def test_delete_activation_files_admin(as_admin):
     assert r.status_code == 200
 
 
-def test_reset_password_is_public(client):
-    """reset_password must be accessible without auth (matches Java original)."""
-    svc = MagicMock()
-    svc.get_user.return_value = _USER
-    svc.reset_password = AsyncMock(return_value=None)
-    app.dependency_overrides[get_users_service] = lambda: svc
-    r = client.post("/users/reset_password", json={"login": "alice"})
-    assert r.status_code == 200
-
-
-def test_reset_password_missing_login(client):
-    r = client.post("/users/reset_password", json={})
-    assert r.status_code == 400
-
-
 # ─── user (self) — missing coverage ───────────────────────────────────────────
 
 

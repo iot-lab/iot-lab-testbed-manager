@@ -4,12 +4,20 @@
 """Full user lifecycle: CRUD, activation flow, email/Sympa, SSH keys, groups."""
 
 import hashlib
+import hmac
 import json
 import logging
+import re
 import time
 from pathlib import Path
+from urllib.parse import urlencode
 
-from app.clients.ldap_client import LdapClient, LdapException
+from app.clients.ldap_client import (
+    LDAP_UNAVAILABLE_ERRORS,
+    LdapClient,
+    LdapException,
+    LdapUnavailableError,
+)
 from app.clients.rest_client import RestClient
 from app.core.config import Settings
 from app.schemas.user import Group, User, UserState
@@ -80,6 +88,7 @@ async def _send_tmpl(
     template: str,
     user: User,
     to_address: str,
+    extra: dict | None = None,
 ) -> None:
     await send_template_email(
         settings.smtp_host,
@@ -87,9 +96,51 @@ async def _send_tmpl(
         settings.smtp_admin_email,
         subject,
         template,
-        {"user": user, "apiurl": settings.web_api_url},
+        {"user": user, "apiurl": settings.web_api_url, **(extra or {})},
         to_address,
     )
+
+
+# ─── password reset links ─────────────────────────────────────────────────────
+
+# Validity of a password reset link, seconds
+RESET_LINK_SECONDS = 30 * 60
+# Page of the web portal opened by the link, under the web URL
+RESET_LINK_PATH = "/testbed/reset-password"
+# Logins accepted by the reset routes: those of the accounts (old ones
+# included), never a character that changes an LDAP DN
+RESET_LOGIN_PATTERN = r"^[0-9A-Za-z][0-9A-Za-z_.-]{0,63}$"
+
+
+class ResetDisabledError(Exception):
+    """No LDAP service password to derive the key of the codes from"""
+
+
+class InvalidResetCodeError(Exception):
+    """Wrong, expired or used reset code"""
+
+
+def reset_key(ldap_password: str) -> bytes:
+    """Key of the reset codes, derived from the password of the LDAP
+    service account (ldap_user_web_password): a secret the testbed manager
+    already has. Changing that password invalidates the links sent."""
+    return hmac.new(
+        ldap_password.encode(), b"iotlab-password-reset", hashlib.sha256
+    ).digest()
+
+
+def reset_code(
+    ldap_password: str, login: str, expires: int, hashes: list[bytes]
+) -> str:
+    """HMAC-SHA256 of the login, the expiry and the current password hashes
+    of the account: a code is refused once the password changed."""
+    message = b"\n".join([login.encode(), str(expires).encode(), *sorted(hashes)])
+    return hmac.new(reset_key(ldap_password), message, hashlib.sha256).hexdigest()
+
+
+def reset_link(web_url: str, login: str, expires: int, code: str) -> str:
+    query = urlencode({"login": login, "expires": expires, "code": code})
+    return f"{web_url.rstrip('/')}{RESET_LINK_PATH}?{query}"
 
 
 # ─── logging helpers ──────────────────────────────────────────────────────────
@@ -455,10 +506,121 @@ class UsersService:
             raise RuntimeError("Set password error") from exc
         self._revoke_tokens(user_login, "Password change")
 
+    async def request_password_reset(
+        self, email: str | None = None, login: str | None = None
+    ) -> None:
+        """Mail a password reset link to an active account, found by its
+        email or its login. Nothing is changed and nothing tells the caller
+        whether the account exists: an unknown or inactive account, or a
+        failure, is only logged."""
+        secret = self._settings.ldap_user_web_password
+        if not secret:
+            raise ResetDisabledError("Password reset disabled")
+        try:
+            if login:
+                if not re.match(RESET_LOGIN_PATTERN, login):
+                    logger.info("Password reset requested for an invalid login")
+                    return
+                user: User | None = self._ldap.get_user(login)
+            else:
+                user = self._ldap.get_user_by_email(email or "")
+        except (LdapUnavailableError, *LDAP_UNAVAILABLE_ERRORS):
+            logger.warning("Password reset request failed", exc_info=True)
+            return
+        except LdapException:
+            user = None
+        except Exception:
+            logger.warning("Password reset request failed", exc_info=True)
+            return
+        if user is None or not user.login or not user.email:
+            logger.info("Password reset requested for an unknown account")
+            return
+        if not user.is_active:
+            logger.info("Password reset requested for inactive %s", user.login)
+            return
+        try:
+            hashes = self._ldap.get_password_hashes(user.login)
+            expires = int(time.time()) + RESET_LINK_SECONDS
+            code = reset_code(secret, user.login, expires, hashes)
+            await _send_tmpl(
+                self._settings,
+                "FIT IoT-LAB password reset",
+                "reset-user-password-link.vm",
+                user,
+                user.email,
+                {
+                    "link": reset_link(
+                        self._settings.web_api_url, user.login, expires, code
+                    ),
+                    "minutes": RESET_LINK_SECONDS // 60,
+                },
+            )
+            logger.info("Password reset link sent to %s", user.login)
+        except Exception:
+            logger.warning(
+                "Password reset link of %s not sent", user.login, exc_info=True
+            )
+
+    async def confirm_password_reset(
+        self, login: str, expires: int, code: str, password: str
+    ) -> None:
+        """Set the password of the account of a valid reset code.
+
+        InvalidResetCodeError for a wrong, expired or used code, an unknown
+        or inactive account (one message for all); ValueError for a
+        password that breaks the rules."""
+        secret = self._settings.ldap_user_web_password
+        if not secret:
+            raise ResetDisabledError("Password reset disabled")
+        now = int(time.time())
+        if (
+            not re.match(RESET_LOGIN_PATTERN, login or "")
+            or expires < now
+            or expires > now + RESET_LINK_SECONDS
+        ):
+            raise InvalidResetCodeError("Invalid or expired reset link")
+        try:
+            user = self._ldap.get_user(login)
+            hashes = self._ldap.get_password_hashes(login)
+        except (LdapUnavailableError, *LDAP_UNAVAILABLE_ERRORS) as exc:
+            raise RuntimeError("Reset password error") from exc
+        except LdapException as exc:
+            raise InvalidResetCodeError("Invalid or expired reset link") from exc
+        expected = reset_code(secret, login, expires, hashes)
+        if not hmac.compare_digest(expected.encode(), (code or "").encode()):
+            raise InvalidResetCodeError("Invalid or expired reset link")
+        if not user.is_active:
+            raise InvalidResetCodeError("Invalid or expired reset link")
+        if not password:
+            raise ValueError("Missing password")
+        # The rules of the password change
+        User(password=password).validate_fields()
+        try:
+            self._ldap.replace_password(login, hashes, password)
+        except (LdapUnavailableError, *LDAP_UNAVAILABLE_ERRORS) as exc:
+            raise RuntimeError("Reset password error") from exc
+        except LdapException as exc:
+            # The password changed between the check and the modify
+            raise InvalidResetCodeError("Invalid or expired reset link") from exc
+        logger.info("Password of %s reset by email link", login)
+        try:
+            await _send_tmpl(
+                self._settings,
+                "FIT IoT-LAB password changed",
+                "reset-user-password-changed.vm",
+                user,
+                user.email or "",
+            )
+        except Exception:
+            logger.warning(
+                "Password change notice of %s not sent", login, exc_info=True
+            )
+
     async def reset_password(self, user: User) -> None:
+        """Admin reset: a generated password, mailed to the account"""
         try:
             updated = self._ldap.reset_password(user)
-            logger.info("Password of %s reset", updated.login)
+            logger.info("Password of %s reset by an admin", updated.login)
             self._revoke_tokens(updated.login or "", "Password reset")
             await _send_tmpl(
                 self._settings,

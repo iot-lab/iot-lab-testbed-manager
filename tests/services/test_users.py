@@ -753,3 +753,95 @@ class TestUsersServiceLogging:
             svc.set_password("alice", "Old-pass1", "New-pass12", "New-pass12")
         assert "Password of alice changed" in caplog.text
         assert "New-pass12" not in caplog.text
+
+
+class TestPasswordResetLinks:
+    """Error branches of the reset by email; the flow is tested through the
+    routes (tests/routes/test_password_reset.py)"""
+
+    @pytest.fixture
+    def svc(self, tmp_settings, ldap_client):
+        from app.services.users_service import UsersService
+
+        tmp_settings.ldap_user_web_password = "secret"
+        ldap_client.get_user.return_value = User(
+            login="alice", email="alice@example.org", status="active"
+        )
+        ldap_client.get_password_hashes.return_value = [b"{SSHA}old"]
+        return UsersService(ldap_client, tmp_settings)
+
+    def _valid(self, login="alice"):
+        import time
+
+        from app.services.users_service import reset_code
+
+        expires = int(time.time()) + 600
+        return expires, reset_code("secret", login, expires, [b"{SSHA}old"])
+
+    @pytest.mark.anyio
+    async def test_disabled(self, svc, tmp_settings):
+        from app.services.users_service import ResetDisabledError
+
+        tmp_settings.ldap_user_web_password = ""
+        with pytest.raises(ResetDisabledError):
+            await svc.request_password_reset(email="alice@example.org")
+        with pytest.raises(ResetDisabledError):
+            await svc.confirm_password_reset("alice", 1, "x", "Newpass1!xyz")
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        "error",
+        [
+            "app.clients.ldap_client.LdapUnavailableError",
+            "ldap3.core.exceptions.LDAPCommunicationError",
+            "builtins.RuntimeError",
+        ],
+    )
+    async def test_request_lookup_failure_is_silent(self, svc, ldap_client, error):
+        import importlib
+
+        module, _, name = error.rpartition(".")
+        exc = getattr(importlib.import_module(module), name)("down")
+        ldap_client.get_user_by_email.side_effect = exc
+        with patch(
+            "app.services.users_service._send_tmpl", new_callable=AsyncMock
+        ) as send:
+            await svc.request_password_reset(email="alice@example.org")
+        send.assert_not_called()
+
+    @pytest.mark.anyio
+    async def test_request_account_without_email(self, svc, ldap_client):
+        ldap_client.get_user.return_value = User(login="alice", status="active")
+        with patch(
+            "app.services.users_service._send_tmpl", new_callable=AsyncMock
+        ) as send:
+            await svc.request_password_reset(login="alice")
+        send.assert_not_called()
+
+    @pytest.mark.anyio
+    async def test_confirm_ldap_unavailable(self, svc, ldap_client):
+        from app.clients.ldap_client import LdapUnavailableError
+
+        ldap_client.get_password_hashes.side_effect = LdapUnavailableError("down")
+        expires, code = self._valid()
+        with pytest.raises(RuntimeError, match="Reset password error"):
+            await svc.confirm_password_reset("alice", expires, code, "Newpass1!xyz")
+
+    @pytest.mark.anyio
+    async def test_confirm_password_changed_meanwhile(self, svc, ldap_client):
+        from app.clients.ldap_client import LdapException
+        from app.services.users_service import InvalidResetCodeError
+
+        ldap_client.replace_password.side_effect = LdapException("no such value")
+        expires, code = self._valid()
+        with pytest.raises(InvalidResetCodeError):
+            await svc.confirm_password_reset("alice", expires, code, "Newpass1!xyz")
+
+    @pytest.mark.anyio
+    async def test_confirm_replace_ldap_unavailable(self, svc, ldap_client):
+        from app.clients.ldap_client import LdapUnavailableError
+
+        ldap_client.replace_password.side_effect = LdapUnavailableError("down")
+        expires, code = self._valid()
+        with pytest.raises(RuntimeError, match="Reset password error"):
+            await svc.confirm_password_reset("alice", expires, code, "Newpass1!xyz")

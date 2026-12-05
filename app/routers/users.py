@@ -6,12 +6,27 @@
 import logging
 import re
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Body,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    status,
+)
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.config import Settings, get_settings
 from app.core.deps import get_destinations_service, get_users_service
 from app.core.errors import error_detail
+from app.core.rate_limit import (
+    RESET_CONFIRM_BY_LOGIN,
+    RESET_REQUEST_BY_ACCOUNT,
+    RESET_REQUEST_BY_CLIENT,
+    RateLimit,
+)
 from app.core.security import (
     get_admin_user,
     is_optional_admin,
@@ -19,9 +34,20 @@ from app.core.security import (
 )
 from app.schemas.common import NAME_PATTERN
 from app.schemas.streaming import StreamingDestinationAccess
-from app.schemas.user import HASH_PATTERN, SendEmailRequest, User, UserState
+from app.schemas.user import (
+    HASH_PATTERN,
+    PasswordResetConfirm,
+    SendEmailRequest,
+    User,
+    UserState,
+)
 from app.services.destinations_service import DestinationsService
-from app.services.users_service import UsersService
+from app.services.users_service import (
+    RESET_LOGIN_PATTERN,
+    InvalidResetCodeError,
+    ResetDisabledError,
+    UsersService,
+)
 
 router = APIRouter(prefix="/users", tags=["users"])
 logger = logging.getLogger(__name__)
@@ -93,20 +119,103 @@ async def send_users_email(
         raise _err(exc)
 
 
-@router.post("/reset_password")
-async def reset_password(
+# Same answer for any account, known or not, active or not
+RESET_REQUESTED = {
+    "message": "If an active account matches, a password reset link was sent "
+    "to its email address"
+}
+RESET_DISABLED = "Password reset disabled"
+INVALID_RESET_LINK = "Invalid or expired reset link"
+
+
+def _check_rate(limits: list[tuple[RateLimit, str]]) -> None:
+    """429 with Retry-After when a key is over its limit, else count the
+    request for each key"""
+    waits = [w for limit, key in limits if (w := limit.retry_after(key)) is not None]
+    if waits:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many password reset requests, try again later",
+            headers={"Retry-After": str(max(waits))},
+        )
+    for limit, key in limits:
+        limit.hit(key)
+
+
+@router.post("/reset_password", status_code=status.HTTP_202_ACCEPTED)
+async def request_password_reset(
+    request: Request,
+    background_tasks: BackgroundTasks,
     body: dict = Body(...),
     service: UsersService = Depends(get_users_service),
+    settings: Settings = Depends(get_settings),
 ):
-    # The webportal (and the Java API) identify the account by email; a
-    # login is accepted as well.
+    """Mail a password reset link to the account of an email (the web
+    portal) or a login. Changes nothing, answers the same for any account:
+    the lookup and the mail run after the answer."""
+    if not settings.ldap_user_web_password:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=RESET_DISABLED)
     email = body.get("email")
     login = body.get("login")
+    if not isinstance(email, str) or not email.strip():
+        email = None
+    if not isinstance(login, str) or not login.strip():
+        login = None
     if not email and not login:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Missing email")
+    identifier = (email or login or "").strip().lower()
+    if len(identifier) > 254:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Invalid email")
+    client = request.client.host if request.client else "-"
+    _check_rate(
+        [
+            (RESET_REQUEST_BY_CLIENT, client),
+            (RESET_REQUEST_BY_ACCOUNT, identifier),
+        ]
+    )
+    background_tasks.add_task(
+        service.request_password_reset,
+        email=email.strip() if email else None,
+        login=None if email else (login or "").strip(),
+    )
+    return RESET_REQUESTED
+
+
+@router.post("/reset_password/confirm")
+async def confirm_password_reset(
+    body: PasswordResetConfirm,
+    service: UsersService = Depends(get_users_service),
+    settings: Settings = Depends(get_settings),
+):
+    """New password of the account of a reset link"""
+    if not settings.ldap_user_web_password:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=RESET_DISABLED)
+    _check_rate([(RESET_CONFIRM_BY_LOGIN, body.login.strip().lower())])
     try:
-        user = User(email=email) if email else service.get_user(login)
+        await service.confirm_password_reset(
+            body.login, body.expires, body.code, body.password
+        )
+    except InvalidResetCodeError:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=INVALID_RESET_LINK)
+    except ResetDisabledError:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=RESET_DISABLED)
+    except Exception as exc:
+        raise _err(exc)
+
+
+@router.post("/{login}/reset_password")
+async def admin_reset_password(
+    login: str,
+    admin_user: User = Depends(get_admin_user),
+    service: UsersService = Depends(get_users_service),
+):
+    """Admin reset: a generated password, mailed to the account"""
+    try:
+        if not re.match(RESET_LOGIN_PATTERN, login):
+            raise ValueError("Invalid login")
+        user = service.get_user(login)
         await service.reset_password(user)
+        logger.info("Password of %s reset by %s", login, admin_user.login)
     except Exception as exc:
         raise _err(exc)
 

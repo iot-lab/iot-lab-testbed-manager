@@ -86,6 +86,15 @@ class NewPassword(BaseModel):
     confirm_new_password: str
 
 
+class PasswordResetConfirm(BaseModel):
+    """New password of an account, with the code of its reset link"""
+
+    login: str = Field(max_length=64)
+    expires: int
+    code: str = Field(max_length=128)
+    password: str = Field(max_length=256)
+
+
 class SendEmailRequest(BaseModel):
     recipients: list[str] = Field(default_factory=list)
     subject: str = ""

@@ -1394,6 +1394,112 @@ class TestLdapClientResetPassword:
                 client.reset_password(User(email="alice@example.com"))
 
 
+class TestLdapClientResetLink:
+    """Reading and replacing the userPassword for the reset links"""
+
+    @staticmethod
+    def _patched(client, conn):
+        ctx = patch.object(client, "_conn")
+        mock_ctx = ctx.start()
+        mock_ctx.return_value.__enter__ = MagicMock(return_value=conn)
+        mock_ctx.return_value.__exit__ = MagicMock(return_value=False)
+        return ctx
+
+    def test_reset_password_by_login(self, ldap_settings):
+        client = LdapClient(ldap_settings)
+        found = User(login="alice", email="alice@example.com", status="active")
+        with (
+            patch.object(client, "get_user", return_value=found) as get_user,
+            patch.object(client, "get_user_by_email") as by_email,
+            patch.object(client, "_conn") as mock_ctx,
+        ):
+            conn = _make_conn()
+            mock_ctx.return_value.__enter__ = MagicMock(return_value=conn)
+            mock_ctx.return_value.__exit__ = MagicMock(return_value=False)
+            result = client.reset_password(User(login="alice"))
+        get_user.assert_called_once_with("alice")
+        by_email.assert_not_called()
+        assert result.password
+
+    def test_reset_password_unknown_login(self, ldap_settings):
+        client = LdapClient(ldap_settings)
+        with patch.object(client, "get_user", side_effect=LdapException("nope")):
+            with pytest.raises(LdapException, match="not found"):
+                client.reset_password(User(login="ghost"))
+
+    def test_get_user_by_email_escapes_the_filter(self, ldap_settings):
+        client = LdapClient(ldap_settings)
+        conn = _make_conn()
+        ctx = self._patched(client, conn)
+        try:
+            assert client.get_user_by_email("*)(uid=*") is None
+        finally:
+            ctx.stop()
+        assert conn.search.call_args[0][1] == r"(mail=\2a\29\28uid=\2a)"
+
+    def test_get_password_hashes(self, ldap_settings):
+        client = LdapClient(ldap_settings)
+        entry = _LdapEntry("uid=alice", {"userPassword": [b"{SSHA}b", "{SSHA}a"]})
+        conn = _make_conn(entries=[entry])
+        ctx = self._patched(client, conn)
+        try:
+            assert client.get_password_hashes("alice") == [b"{SSHA}a", b"{SSHA}b"]
+        finally:
+            ctx.stop()
+        assert conn.search.call_args[1]["attributes"] == ["userPassword"]
+
+    def test_get_password_hashes_none(self, ldap_settings):
+        client = LdapClient(ldap_settings)
+        conn = _make_conn(entries=[_LdapEntry("uid=alice", {})])
+        ctx = self._patched(client, conn)
+        try:
+            assert client.get_password_hashes("alice") == []
+        finally:
+            ctx.stop()
+
+    def test_get_password_hashes_unknown(self, ldap_settings):
+        client = LdapClient(ldap_settings)
+        ctx = self._patched(client, _make_conn())
+        try:
+            with pytest.raises(LdapException, match="not found"):
+                client.get_password_hashes("ghost")
+        finally:
+            ctx.stop()
+
+    def test_replace_password_deletes_old_adds_new(self, ldap_settings):
+        from ldap3 import MODIFY_ADD, MODIFY_DELETE
+
+        client = LdapClient(ldap_settings)
+        conn = _make_conn()
+        ctx = self._patched(client, conn)
+        try:
+            client.replace_password("alice", [b"{SSHA}old"], "Newpass1!xyz")
+        finally:
+            ctx.stop()
+        dn, changes = conn.modify.call_args[0]
+        assert dn == "uid=alice,ou=people,dc=iot-lab,dc=info"
+        (op_del, old), (op_add, new) = changes["userPassword"]
+        assert (op_del, old) == (MODIFY_DELETE, [b"{SSHA}old"])
+        assert op_add == MODIFY_ADD
+        assert new[0].startswith("{SSHA}")
+
+    def test_replace_password_refused(self, ldap_settings):
+        client = LdapClient(ldap_settings)
+        conn = _make_conn()
+        conn.modify.return_value = False
+        ctx = self._patched(client, conn)
+        try:
+            with pytest.raises(LdapException, match="Failed to replace"):
+                client.replace_password("alice", [b"{SSHA}old"], "Newpass1!xyz")
+        finally:
+            ctx.stop()
+
+    def test_replace_password_without_old_value(self, ldap_settings):
+        client = LdapClient(ldap_settings)
+        with pytest.raises(LdapException, match="No password"):
+            client.replace_password("alice", [], "Newpass1!xyz")
+
+
 class TestConnectionPool:
     def _conn(self) -> MagicMock:
         conn = MagicMock()

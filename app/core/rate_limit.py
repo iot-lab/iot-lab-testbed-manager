@@ -1,17 +1,20 @@
 # SPDX-FileCopyrightText: 2026 Inria
 # SPDX-License-Identifier: AGPL-3.0-or-later
+"""Rate limits, in memory, per uvicorn worker
 
-"""Rate limit of the password logins that issue a token (/auth/token,
-/auth/session)
+Each worker counts its own requests: with N workers, a client gets at most
+N times the limits, enough to slow down password guessing and to bound the
+mails sent and the codes tried without a shared store.
 
-Two counters, both checked: per login (10 per minute, whatever the
-address: password guessing on one account) and per client address (60 per
-minute, whatever the login: one address spraying logins). The address is
-the one uvicorn gives, from X-Forwarded-For of the trusted proxies only
-(FORWARDED_ALLOW_IPS).
+LoginLimiter: the password logins that issue a token (/auth/token,
+/auth/session). Two counters, both checked: per login (10 per minute,
+whatever the address: password guessing on one account) and per client
+address (60 per minute, whatever the login: one address spraying logins).
+The address is the one uvicorn gives, from X-Forwarded-For of the trusted
+proxies only (FORWARDED_ALLOW_IPS).
 
-In memory, per uvicorn worker: with N workers a client gets at most N times
-the limits, enough to slow down password guessing without a shared store.
+RateLimit: the anonymous password reset routes. A limit counts the requests
+of a key (an email, a login, a client address) over a sliding window.
 """
 
 import math
@@ -94,3 +97,66 @@ _limiter = LoginLimiter()
 
 def get_login_limiter() -> LoginLimiter:
     return _limiter
+
+
+class RateLimit:
+    """At most `limit` hits per key in `window` seconds."""
+
+    def __init__(self, limit: int, window: float, max_keys: int = MAX_KEYS) -> None:
+        self._limit = limit
+        self._window = window
+        self._max_keys = max_keys
+        self._hits: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+
+    def _prune(self, now: float) -> None:
+        expired = [
+            key
+            for key, hits in self._hits.items()
+            if not hits or now - hits[-1] >= self._window
+        ]
+        for key in expired:
+            del self._hits[key]
+        while len(self._hits) >= self._max_keys:
+            del self._hits[next(iter(self._hits))]
+
+    def retry_after(self, key: str) -> int | None:
+        """Seconds to wait when the key is over its limit, else None"""
+        now = time.monotonic()
+        with self._lock:
+            hits = self._hits.get(key)
+            if hits is None:
+                return None
+            while hits and now - hits[0] >= self._window:
+                hits.popleft()
+            if len(hits) < self._limit:
+                return None
+            return max(1, math.ceil(self._window - (now - hits[0])))
+
+    def hit(self, key: str) -> None:
+        """Count a request of the key"""
+        now = time.monotonic()
+        with self._lock:
+            if key not in self._hits and len(self._hits) >= self._max_keys:
+                self._prune(now)
+            self._hits.setdefault(key, deque()).append(now)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._hits.clear()
+
+
+# Password reset: requests (mails sent) by account identifier and by client
+# address, confirmations (codes tried) by login
+RESET_REQUEST_BY_ACCOUNT = RateLimit(limit=3, window=3600)
+RESET_REQUEST_BY_CLIENT = RateLimit(limit=20, window=3600)
+RESET_CONFIRM_BY_LOGIN = RateLimit(limit=10, window=900)
+
+
+def clear_reset_limits() -> None:
+    for limit in (
+        RESET_REQUEST_BY_ACCOUNT,
+        RESET_REQUEST_BY_CLIENT,
+        RESET_CONFIRM_BY_LOGIN,
+    ):
+        limit.clear()

@@ -489,7 +489,15 @@ class LdapClient:
             self.modify_user(user)
 
     def reset_password(self, user: User, force: bool = False) -> User:
-        found = self.get_user_by_email(user.email or "")
+        """Replace the password of an account by a generated one, returned
+        in the user; the account by its login, else by its email."""
+        if user.login:
+            try:
+                found: User | None = self.get_user(user.login)
+            except LdapException:
+                found = None
+        else:
+            found = self.get_user_by_email(user.email or "")
         if not found or (not force and not found.is_active):
             raise LdapException("Reset password error: user not found or inactive")
         from app.utils.passwords import generate_password
@@ -504,6 +512,40 @@ class LdapClient:
             ):
                 raise LdapException(f"Failed to reset password: {conn.result}")
         return found
+
+    def get_password_hashes(self, login: str) -> list[bytes]:
+        """Values of the userPassword of an account, as stored (hashed)"""
+        dn = f"uid={login},{self._s.ldap_people_dn}"
+        with self._conn() as conn:
+            conn.search(dn, "(objectClass=*)", attributes=["userPassword"])
+            if not conn.entries:
+                raise LdapException(f"User {login} not found")
+            entry = conn.entries[0]
+            attr = entry["userPassword"] if "userPassword" in entry else None
+            values = attr.values if attr is not None and attr.values else []
+        return sorted(v if isinstance(v, bytes) else str(v).encode() for v in values)
+
+    def replace_password(
+        self, login: str, old_hashes: list[bytes], new_password: str
+    ) -> None:
+        """Set the password of an account if its userPassword still holds
+        `old_hashes`: the old values are deleted and the new one added in one
+        modify, which LDAP refuses when a value is gone (password changed
+        meanwhile)."""
+        if not old_hashes:
+            raise LdapException(f"No password to replace for {login}")
+        dn = f"uid={login},{self._s.ldap_people_dn}"
+        with self._conn() as conn:
+            if not conn.modify(
+                dn,
+                {
+                    "userPassword": [
+                        (MODIFY_DELETE, list(old_hashes)),
+                        (MODIFY_ADD, [self._hash_password(new_password)]),
+                    ]
+                },
+            ):
+                raise LdapException(f"Failed to replace password: {conn.result}")
 
     def modify_password(self, user: User, old_password: str) -> None:
         self.bind_user(user.login or "", old_password)
