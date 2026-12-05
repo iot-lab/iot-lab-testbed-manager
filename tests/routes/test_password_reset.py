@@ -7,6 +7,7 @@ are fakes."""
 
 import time
 from collections.abc import Iterator
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -93,11 +94,13 @@ def ldap() -> FakeLdap:
 
 
 @pytest.fixture
-def settings() -> Settings:
+def settings(tmp_path: Path) -> Settings:
+    # The tokens revoked by a reset are under tmp_path
     return get_settings().model_copy(
         update={
             "ldap_user_web_password": SECRET,
             "web_api_url": "https://www.iot-lab.info",
+            "experiments_home_path": str(tmp_path),
         }
     )
 

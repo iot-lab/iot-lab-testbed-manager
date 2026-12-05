@@ -766,6 +766,95 @@ def test_admin_password_reset_revocation_failure_500(client, tokens, ldap, monke
     assert "tokens" in r.json()["detail"]
 
 
+RESET_SECRET = "ldap-service-password"
+
+
+def _reset_confirm(
+    client: TestClient,
+    settings: Settings,
+    ldap: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+    **kwargs: object,
+):
+    """Confirm of a valid reset link of alice"""
+    from app.services import users_service as users_module
+
+    monkeypatch.setattr(users_module, "_send_tmpl", AsyncMock())
+    monkeypatch.setattr(settings, "ldap_user_web_password", RESET_SECRET)
+    ldap.get_user.return_value = User(login="alice", status="active", email="a@b.fr")
+    hashes = [b"{SSHA}old-alice"]
+    ldap.get_password_hashes.return_value = hashes
+    expires = int(datetime.now(UTC).timestamp()) + 600
+    code = users_module.reset_code(RESET_SECRET, "alice", expires, hashes)
+    body = {
+        "login": "alice",
+        "expires": expires,
+        "code": code,
+        "password": "NewPassw0rd!",
+    }
+    return client.post("/users/reset_password/confirm", json=body, **kwargs)
+
+
+def test_reset_confirm_revokes_all(client, tokens, settings, ldap, monkeypatch):
+    _two_tokens(client, tokens)
+    tokens.create("bob", 20002, "ci", DEFAULT_SCOPES, None, "personal")
+    client.cookies.clear()
+    r = _reset_confirm(client, settings, ldap, monkeypatch)
+    assert r.status_code == 200
+    ldap.replace_password.assert_called_once()
+    assert tokens.list("alice") == []
+    # only the tokens of the login reset
+    assert len(tokens.list("bob")) == 1
+
+
+def test_reset_confirm_revocation_failure_500(
+    client, tokens, settings, ldap, monkeypatch
+):
+    _two_tokens(client, tokens)
+    client.cookies.clear()
+
+    def broken(login: str) -> int:
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(tokens, "revoke_all", broken)
+    r = _reset_confirm(client, settings, ldap, monkeypatch)
+    # the status of a password change whose revocation fails
+    assert r.status_code == 500
+    assert "tokens" in r.json()["detail"]
+    ldap.replace_password.assert_called_once()
+
+
+def test_reset_routes_take_no_cookie(
+    client, tokens, settings, ldap, users_service, monkeypatch
+):
+    """The anonymous reset routes never authenticate by the session cookie:
+    no Origin check, a foreign origin is not refused"""
+    _use(client, _login(client).cookies[SESSION_COOKIE])
+    foreign = {"Origin": "https://evil.example"}
+    monkeypatch.setattr(settings, "ldap_user_web_password", RESET_SECRET)
+    request = AsyncMock()
+    monkeypatch.setattr(users_service, "request_password_reset", request)
+    r = client.post("/users/reset_password", json={"login": "alice"}, headers=foreign)
+    assert r.status_code == 202
+    request.assert_awaited_once()
+    r = _reset_confirm(client, settings, ldap, monkeypatch, headers=foreign)
+    assert r.status_code == 200
+    # the session of the cookie is revoked by the reset
+    assert tokens.list("alice") == []
+
+
+def test_admin_reset_by_session_checks_origin(client, tokens, ldap, monkeypatch):
+    _use(client, _login_as(client, "admin").cookies[SESSION_COOKIE])
+    r = _admin_reset(
+        client, ldap, monkeypatch, headers={"Origin": "https://evil.example"}
+    )
+    assert r.status_code == 403
+    ldap.reset_password.assert_not_called()
+    r = _admin_reset(client, ldap, monkeypatch, headers={"Origin": "http://testserver"})
+    assert r.status_code == 200
+    ldap.reset_password.assert_called_once()
+
+
 def test_deactivation_revokes_all(client, tokens, ldap, monkeypatch):
     from app.services import users_service as users_module
 

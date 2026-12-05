@@ -638,6 +638,9 @@ class UsersService:
             # The password changed between the check and the modify
             raise InvalidResetCodeError("Invalid or expired reset link") from exc
         logger.info("Password of %s reset by email link", login)
+        # A reset password must not leave the tokens and sessions of the
+        # old one valid; a failure fails the reset (TokensRevocationError)
+        self._revoke_tokens(login, "Password reset")
         try:
             await _send_tmpl(
                 self._settings,
