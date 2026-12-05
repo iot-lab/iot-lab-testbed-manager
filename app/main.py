@@ -24,9 +24,11 @@ from app.core.scheduler import (
     update_usage_summary_job,
     weekly_task,
 )
+from app.core.session import SessionRenewalMiddleware
 from app.core.tokens import check_key
 from app.core.trailing_slash import StripTrailingSlashMiddleware
 from app.routers import (
+    auth,
     drawgantt,
     experiments,
     firmwares,
@@ -126,6 +128,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Sets the cookie of a renewed portal session on any response
+app.add_middleware(SessionRenewalMiddleware)
+
 # Outermost, so that the duration covers the whole request handling
 app.add_middleware(AccessLogMiddleware)
 
@@ -141,6 +146,8 @@ app.include_router(statistics.router)
 app.include_router(sites.router)
 app.include_router(radio.router)
 app.include_router(oar.router)
+app.include_router(auth.router)
+app.include_router(auth.tokens_router)
 
 
 @app.get("/health")

@@ -90,7 +90,10 @@ class TokensService:
         scopes: frozenset[str],
         expires: datetime | None,
         kind: str,
+        auth_time: int | None = None,
     ) -> tuple[str, dict]:
+        """A new token; auth_time (default now) is the time of the password
+        login, kept by the renewals of a session"""
         now = _now()
         claims = TokenClaims(
             sub=login,
@@ -101,7 +104,7 @@ class TokensService:
             name=name,
             iat=int(now.timestamp()),
             exp=int(expires.timestamp()) if expires is not None else None,
-            auth_time=int(now.timestamp()),
+            auth_time=int(now.timestamp()) if auth_time is None else auth_time,
         )
         value = issue(claims, self._settings)
         record = {

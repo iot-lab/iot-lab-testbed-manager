@@ -12,7 +12,8 @@ from pathlib import Path
 from app.clients.ldap_client import LdapClient, LdapException
 from app.clients.rest_client import RestClient
 from app.core.config import Settings
-from app.schemas.user import Group, User
+from app.schemas.user import Group, User, UserState
+from app.services.tokens_service import TokensService
 from app.utils.mail import send_email, send_template_email
 
 logger = logging.getLogger(__name__)
@@ -127,10 +128,42 @@ def _user_changes(old_user: User, mod_user: User) -> str:
 # ─── service class ────────────────────────────────────────────────────────────
 
 
+class TokensRevocationError(RuntimeError):
+    """The account was changed but its tokens are still valid"""
+
+
 class UsersService:
-    def __init__(self, ldap_client: LdapClient, settings: Settings):
+    def __init__(
+        self,
+        ldap_client: LdapClient,
+        settings: Settings,
+        tokens: TokensService | None = None,
+    ):
         self._ldap = ldap_client
         self._settings = settings
+        self._tokens = tokens if tokens is not None else TokensService(settings)
+
+    def _revoke_tokens(self, login: str, change: str) -> None:
+        """Revoke every token and session of a user after a password change,
+        a deactivation or a deletion. A failure is an error of the whole
+        operation: a changed password must not leave its tokens valid."""
+        try:
+            count = self._tokens.revoke_all(login)
+        except OSError as exc:
+            logger.error(
+                "%s of %s done but its tokens are NOT revoked: %s;"
+                " remove its %s by hand",
+                change,
+                login,
+                exc,
+                self._settings.tokens_file,
+            )
+            raise TokensRevocationError(
+                f"{change} done, but the tokens of {login} could not be revoked:"
+                " an admin must remove them"
+            ) from exc
+        if count:
+            logger.info("%d token(s) of %s revoked (%s)", count, login, change)
 
     def _account_id(self, login: str) -> int | None:
         """Tenant of the streamed measures of a user, None if unknown"""
@@ -307,6 +340,8 @@ class UsersService:
                 by or mod_user.login,
                 _user_changes(old_user, mod_user),
             )
+            if mod_user.status == UserState.inactive.value:
+                self._revoke_tokens(mod_user.login or "", "Deactivation")
 
             last = mod_user.lastName or old_user.lastName or ""
             first = mod_user.firstName or old_user.firstName or ""
@@ -343,6 +378,8 @@ class UsersService:
                         "",
                         "sympa@inria.fr",
                     )
+        except TokensRevocationError:
+            raise
         except (LdapException, Exception) as exc:
             raise RuntimeError("Modify user error") from exc
 
@@ -354,6 +391,7 @@ class UsersService:
             account_id = self._account_id(user.login or "")
             self._ldap.delete_user(user, admin)
             logger.info("User %s deleted", user.login)
+            self._revoke_tokens(user.login or "", "Deletion")
             await self._delete_streamed_data(user.login or "", account_id)
             email = old_user.email or ""
             if not email.endswith("@iot-lab.info") and mailing_list:
@@ -363,6 +401,8 @@ class UsersService:
                     "",
                     "sympa@inria.fr",
                 )
+        except TokensRevocationError:
+            raise
         except (LdapException, Exception) as exc:
             raise RuntimeError("Delete user error") from exc
 
@@ -413,11 +453,13 @@ class UsersService:
             logger.info("Password of %s changed", user_login)
         except LdapException as exc:
             raise RuntimeError("Set password error") from exc
+        self._revoke_tokens(user_login, "Password change")
 
     async def reset_password(self, user: User) -> None:
         try:
             updated = self._ldap.reset_password(user)
             logger.info("Password of %s reset", updated.login)
+            self._revoke_tokens(updated.login or "", "Password reset")
             await _send_tmpl(
                 self._settings,
                 "FIT IoT-LAB account password reset",
@@ -425,6 +467,8 @@ class UsersService:
                 updated,
                 updated.email or "",
             )
+        except TokensRevocationError:
+            raise
         except (LdapException, Exception) as exc:
             raise RuntimeError("Reset password error") from exc
 

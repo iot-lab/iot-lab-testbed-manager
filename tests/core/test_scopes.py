@@ -28,7 +28,7 @@ from app.core.deps import (
     get_users_service,
 )
 from app.core.scopes import DEFAULT_SCOPES, FORBIDDEN_IN_TOKENS, PERSONAL_SCOPES
-from app.core.security import SESSION_COOKIE
+from app.core.session import SESSION_COOKIE
 from app.main import app
 from app.schemas.user import User
 from app.services.tokens_service import TokensService

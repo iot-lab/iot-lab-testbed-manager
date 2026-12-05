@@ -24,13 +24,12 @@ from app.core.auth_cache import get_auth_cache
 from app.core.config import Settings, get_settings
 from app.core.deps import get_ldap_client, get_tokens_service
 from app.core.scopes import FORBIDDEN_IN_TOKENS
+from app.core.session import SESSION_STATE, SessionState, check_origin
 from app.core.tokens import InvalidToken, TokenClaims, verify
 from app.schemas.user import User
 from app.services.tokens_service import TokensService
 
 logger = logging.getLogger(__name__)
-
-SESSION_COOKIE = "iotlab_session"
 
 _basic_optional = HTTPBasic(auto_error=False)
 _bearer_optional = HTTPBearer(auto_error=False)
@@ -144,12 +143,20 @@ def get_token_user(
                 raise _invalid_token()
         else:
             try:
-                return _token_user(
+                user = _token_user(
                     request, "cookie", claims, "session", ldap_client, tokens
                 )
             except HTTPException:
                 if not has_header:
                     raise
+            else:
+                check_origin(request)
+                setattr(
+                    request.state,
+                    SESSION_STATE,
+                    SessionState(claims=claims, tokens=tokens, settings=settings),
+                )
+                return user
     if bearer is not None:
         try:
             claims = verify(bearer.credentials, settings)
@@ -188,13 +195,20 @@ def get_current_user(
     login = credentials.username
     password = credentials.password
 
+    user = authenticate_password(login, password, ldap_client)
+    _record(request, user.login or login, "basic")
+    return user
+
+
+def authenticate_password(login: str, password: str, ldap_client: LdapClient) -> User:
+    """The user of a login (or an email) and its password: an LDAP bind,
+    cached for auth_cache_seconds. 401 when refused, 503 when LDAP is down."""
     if login != login.lower():
         raise _invalid_credentials()
 
     cache = get_auth_cache()
     cached = cache.get_user(login, password)
     if cached is not None:
-        _record(request, cached.login or login, "basic")
         return cached
     try:
         resolved = ldap_client.resolve_login(login)
@@ -206,7 +220,6 @@ def get_current_user(
         logger.info("Authentication refused for %s: %s", login, exc)
         raise _invalid_credentials()
     cache.put_user(login, password, user)
-    _record(request, user.login or login, "basic")
     return user
 
 
@@ -239,6 +252,18 @@ def _is_admin(ldap_client: LdapClient, login: str) -> bool:
     is_admin = ldap_client.is_user_admin(login)
     cache.put_admin(login, is_admin)
     return is_admin
+
+
+def is_admin_login(ldap_client: LdapClient, login: str) -> bool:
+    """Admin group membership of a login (cached); 503 when LDAP is down,
+    False on another LDAP error"""
+    try:
+        return _is_admin(ldap_client, login)
+    except (LdapUnavailableError, *LDAP_UNAVAILABLE_ERRORS) as exc:
+        raise _ldap_unavailable(login, exc) from exc
+    except LdapException as exc:
+        logger.warning("Admin check failed for %s: %s", login, exc)
+        return False
 
 
 def get_admin_user(

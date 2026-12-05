@@ -23,6 +23,7 @@ def tmp_settings(tmp_path):
     s.web_api_url = "http://localhost:8080"
     s.streaming_admin_url = ""
     s.streaming_admin_token = ""
+    s.tokens_file = ".iotlab-tokens.json"
     return s
 
 

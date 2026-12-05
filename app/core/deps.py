@@ -79,13 +79,6 @@ def get_statistics_service(
     return StatisticsService(settings)
 
 
-def get_users_service(
-    ldap_client: LdapClient = Depends(get_ldap_client),
-    settings: Settings = Depends(get_settings),
-) -> UsersService:
-    return UsersService(ldap_client, settings)
-
-
 _tokens_services: dict[tuple[str, str], TokensService] = {}
 
 
@@ -96,3 +89,11 @@ def get_tokens_service(settings: Settings = Depends(get_settings)) -> TokensServ
     if key not in _tokens_services:
         _tokens_services[key] = TokensService(settings)
     return _tokens_services[key]
+
+
+def get_users_service(
+    ldap_client: LdapClient = Depends(get_ldap_client),
+    settings: Settings = Depends(get_settings),
+    tokens: TokensService = Depends(get_tokens_service),
+) -> UsersService:
+    return UsersService(ldap_client, settings, tokens)
