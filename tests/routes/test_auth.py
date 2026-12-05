@@ -347,7 +347,7 @@ def test_cors_never_allows_credentials(client):
     assert r.headers.get("access-control-allow-credentials") != "true"
 
 
-@pytest.mark.parametrize("login", ["alice ", " alice", "alice  ", "ALICE", "al"])
+@pytest.mark.parametrize("login", ["alice ", " alice", "alice  ", "ALICE", "al ice"])
 def test_login_form_refused_without_bind(client, ldap, login):
     r = _ask_token(client, login=login)
     assert r.status_code == 401
@@ -355,6 +355,15 @@ def test_login_form_refused_without_bind(client, ldap, login):
     r = client.get("/nodes", headers=_basic(login, "secret"))
     assert r.status_code == 401
     ldap.bind_user.assert_not_called()
+
+
+def test_legacy_login_reaches_bind(client, ldap):
+    """A uid created before the account rule (LOGIN_PATTERN) still binds"""
+    ldap.get_user.return_value = User(login="old_user.1", status="active")
+    r = client.get("/nodes", headers=_basic("old_user.1", "secret"))
+    assert r.status_code == 200
+    ldap.bind_user.assert_called_once_with("old_user.1", "secret")
+    assert _ask_token(client, login="old_user.1").status_code == 200
 
 
 def test_login_variants_never_bind(client, ldap):

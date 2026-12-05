@@ -27,10 +27,15 @@ from app.core.deps import get_ldap_client, get_tokens_service
 from app.core.scopes import FORBIDDEN_IN_TOKENS
 from app.core.session import SESSION_STATE, SessionState, check_origin
 from app.core.tokens import InvalidToken, TokenClaims, verify
-from app.schemas.user import LOGIN_PATTERN, User
+from app.schemas.user import User
 from app.services.tokens_service import TokensService
 
 logger = logging.getLogger(__name__)
+
+# Form of a login accepted by the authentication: wider than the rule of
+# the account creation (LOGIN_PATTERN), legacy uids and radio_upload_user
+# included; no space, which LDAP would drop around a DN value
+AUTH_LOGIN_PATTERN = r"[a-z0-9._-]{1,64}"
 
 _basic_optional = HTTPBasic(auto_error=False)
 _bearer_optional = HTTPBearer(auto_error=False)
@@ -228,7 +233,7 @@ def authenticate_password(
         return hit
     try:
         resolved = ldap_client.resolve_login(login)
-        if not re.fullmatch(LOGIN_PATTERN, resolved):
+        if not re.fullmatch(AUTH_LOGIN_PATTERN, resolved):
             # LDAP would bind "alice " as alice: a login of another form
             # must not bind, nor escape the rate limit of its login
             logger.info("Authentication refused, invalid login %r", resolved[:64])
