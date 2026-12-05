@@ -12,7 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.deps import get_firmware_service
 from app.core.errors import error_detail
 from app.core.forms import read_form
-from app.core.security import get_current_user
+from app.core.security import require_scopes
 from app.schemas.common import ResourceType
 from app.schemas.firmware import Firmware
 from app.schemas.user import User
@@ -56,7 +56,7 @@ async def _parse_firmware_multipart(request: Request) -> tuple[Firmware, bytes |
 @router.post("/checker")
 async def check_firmware_format(
     request: Request,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("firmwares")),
     service: FirmwareService = Depends(get_firmware_service),
 ):
     try:
@@ -85,7 +85,7 @@ async def check_firmware_format(
 @router.get("/{name}/file")
 async def get_firmware_file(
     name: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("firmwares")),
     service: FirmwareService = Depends(get_firmware_service),
 ):
     try:
@@ -100,7 +100,7 @@ async def get_firmware_file(
 @router.get("/{name}")
 async def get_firmware(
     name: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("firmwares")),
     service: FirmwareService = Depends(get_firmware_service),
 ):
     try:
@@ -114,7 +114,7 @@ async def get_firmware(
 async def get_firmwares(
     type: ResourceType = ResourceType.all,
     archi: str | None = None,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("firmwares")),
     service: FirmwareService = Depends(get_firmware_service),
 ):
     try:
@@ -128,7 +128,7 @@ async def get_firmwares(
 @router.post("")
 async def save_firmware(
     request: Request,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("firmwares")),
     service: FirmwareService = Depends(get_firmware_service),
 ):
     try:
@@ -150,7 +150,7 @@ async def save_firmware(
 async def modify_firmware(
     name: str,
     request: Request,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("firmwares")),
     service: FirmwareService = Depends(get_firmware_service),
 ):
     try:
@@ -169,7 +169,7 @@ async def modify_firmware(
 @router.delete("/{name}")
 async def delete_firmware(
     name: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("firmwares")),
     service: FirmwareService = Depends(get_firmware_service),
 ):
     try:

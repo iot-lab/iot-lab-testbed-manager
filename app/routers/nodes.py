@@ -10,7 +10,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.deps import get_experiments_service, get_nodes_service
 from app.core.errors import error_detail
-from app.core.security import get_admin_user, get_current_user
+from app.core.security import get_admin_user, require_scopes
 from app.schemas.user import User
 from app.services.experiments_service import ExperimentsService
 from app.services.nodes_service import NodesService
@@ -38,7 +38,7 @@ async def get_nodes(
     site: str = "all",
     archi: str = "all",
     state: str = "all",
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("read")),
     service: ExperimentsService = Depends(get_experiments_service),
 ):
     try:
@@ -55,7 +55,7 @@ async def get_nodes_ids(
     site: str = "all",
     archi: str = "all",
     state: str = "all",
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("read")),
     service: ExperimentsService = Depends(get_experiments_service),
 ):
     try:

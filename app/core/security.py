@@ -3,8 +3,9 @@
 
 import logging
 import secrets
+from collections.abc import Callable
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Cookie, Depends, HTTPException, status
 from fastapi.security import (
     HTTPAuthorizationCredentials,
     HTTPBasic,
@@ -20,12 +21,16 @@ from app.clients.ldap_client import (
 )
 from app.core.auth_cache import get_auth_cache
 from app.core.config import Settings, get_settings
-from app.core.deps import get_ldap_client
+from app.core.deps import get_ldap_client, get_tokens_service
+from app.core.scopes import FORBIDDEN_IN_TOKENS
+from app.core.tokens import InvalidToken, TokenClaims, verify
 from app.schemas.user import User
+from app.services.tokens_service import TokensService
 
 logger = logging.getLogger(__name__)
 
-_basic = HTTPBasic()
+SESSION_COOKIE = "iotlab_session"
+
 _basic_optional = HTTPBasic(auto_error=False)
 _bearer_optional = HTTPBearer(auto_error=False)
 
@@ -39,19 +44,132 @@ def _ldap_unavailable(login: str, exc: Exception) -> HTTPException:
     )
 
 
-def get_current_user(
-    credentials: HTTPBasicCredentials = Depends(_basic),
-    ldap_client: LdapClient = Depends(get_ldap_client),
+def _invalid_credentials() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid credentials",
+        headers={"WWW-Authenticate": "Basic"},
+    )
+
+
+def _invalid_token() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid token",
+        headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
+    )
+
+
+def _looks_like_token(value: str) -> bool:
+    """A JWT has exactly two dots; a password may too, so the signature
+    decides"""
+    return value.count(".") == 2
+
+
+def _token_account(claims: TokenClaims, ldap_client: LdapClient) -> User:
+    """The user entry of a token's login: an LDAP read (no bind), cached
+    like the authentications. An account deactivated since the token was
+    issued is refused."""
+    cache = get_auth_cache()
+    user = cache.get_token_user(claims.sub, claims.jti)
+    if user is not None:
+        return user
+    try:
+        user = ldap_client.get_user(claims.sub)
+    except (LdapUnavailableError, *LDAP_UNAVAILABLE_ERRORS) as exc:
+        raise _ldap_unavailable(claims.sub, exc) from exc
+    except LdapException as exc:
+        logger.info("Token refused for %s: %s", claims.sub, exc)
+        raise _invalid_token() from exc
+    if not user.is_active:
+        logger.info("Token refused for %s: account inactive", claims.sub)
+        raise _invalid_token()
+    cache.put_token_user(claims.sub, claims.jti, user)
+    return user
+
+
+def _token_user(
+    claims: TokenClaims,
+    kind: str,
+    ldap_client: LdapClient,
+    tokens: TokensService,
 ) -> User:
+    """User of a verified token: of the expected kind and still in the
+    user's store. A session has every right of the user; a personal token
+    its scopes, never account nor tokens."""
+    if claims.kind != kind or not tokens.is_valid(claims):
+        raise _invalid_token()
+    user = _token_account(claims, ldap_client)
+    scopes = None if kind == "session" else claims.scopes - FORBIDDEN_IN_TOKENS
+    tokens.touch(claims)
+    return user.model_copy(update={"scopes": scopes})
+
+
+def get_token_user(
+    iotlab_session: str | None = Cookie(None),
+    basic: HTTPBasicCredentials | None = Depends(_basic_optional),
+    bearer: HTTPAuthorizationCredentials | None = Depends(_bearer_optional),
+    ldap_client: LdapClient = Depends(get_ldap_client),
+    settings: Settings = Depends(get_settings),
+    tokens: TokensService = Depends(get_tokens_service),
+) -> User | None:
+    """User of the token of the request, in this order: the portal session
+    cookie, a Bearer token, a Basic password that is a token. None when
+    the request has none of them (a Basic password); 401 when the token is
+    not valid.
+
+    A session cookie that is not valid while an Authorization header is
+    sent is ignored: the header decides (a stale cookie of the portal must
+    not shadow the credentials of the request).
+    """
+    has_header = basic is not None or bearer is not None
+    if iotlab_session:
+        try:
+            claims = verify(iotlab_session, settings)
+        except InvalidToken:
+            if not has_header:
+                raise _invalid_token()
+        else:
+            try:
+                return _token_user(claims, "session", ldap_client, tokens)
+            except HTTPException:
+                if not has_header:
+                    raise
+    if bearer is not None:
+        try:
+            claims = verify(bearer.credentials, settings)
+        except InvalidToken:
+            raise _invalid_token()
+        return _token_user(claims, "personal", ldap_client, tokens)
+    if basic is not None and _looks_like_token(basic.password):
+        try:
+            claims = verify(basic.password, settings)
+        except InvalidToken:
+            # a password with two dots: the LDAP bind decides
+            return None
+        if claims.sub != basic.username:
+            raise _invalid_token()
+        return _token_user(claims, "personal", ldap_client, tokens)
+    return None
+
+
+def get_current_user(
+    credentials: HTTPBasicCredentials | None = Depends(_basic_optional),
+    ldap_client: LdapClient = Depends(get_ldap_client),
+    token_user: User | None = Depends(get_token_user),
+) -> User:
+    """The authenticated user: by a token (get_token_user), else by a Basic
+    password bound to LDAP (scopes None: every right of the user)."""
+    # isinstance: when called directly, token_user is the Depends default
+    if isinstance(token_user, User):
+        return token_user
+    if credentials is None:
+        raise _invalid_credentials()
     login = credentials.username
     password = credentials.password
 
     if login != login.lower():
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid credentials",
-            headers={"WWW-Authenticate": "Basic"},
-        )
+        raise _invalid_credentials()
 
     cache = get_auth_cache()
     cached = cache.get_user(login, password)
@@ -65,13 +183,29 @@ def get_current_user(
         raise _ldap_unavailable(login, exc) from exc
     except LdapException as exc:
         logger.info("Authentication refused for %s: %s", login, exc)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid credentials",
-            headers={"WWW-Authenticate": "Basic"},
-        )
+        raise _invalid_credentials()
     cache.put_user(login, password, user)
     return user
+
+
+def require_scopes(*scopes: str) -> Callable[..., User]:
+    """Dependency returning the authenticated user when it holds one of the
+    scopes (alternatives), 403 else; a user without scopes (session,
+    password) holds them all."""
+
+    def dependency(current_user: User = Depends(get_current_user)) -> User:
+        if current_user.scopes is not None and current_user.scopes.isdisjoint(scopes):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Token scope required: " + " or ".join(scopes),
+            )
+        return current_user
+
+    return dependency
+
+
+def _has_admin_scope(user: User) -> bool:
+    return user.scopes is None or "admin" in user.scopes
 
 
 def _is_admin(ldap_client: LdapClient, login: str) -> bool:
@@ -89,6 +223,11 @@ def get_admin_user(
     current_user: User = Depends(get_current_user),
     ldap_client: LdapClient = Depends(get_ldap_client),
 ) -> User:
+    if not _has_admin_scope(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Token scope required: admin",
+        )
     try:
         if not _is_admin(ldap_client, current_user.login or ""):
             raise HTTPException(

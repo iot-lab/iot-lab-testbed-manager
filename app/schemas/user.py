@@ -39,6 +39,10 @@ class User(BaseModel):
     category: str | None = None
     groups: set[str] | None = None
     sha256hash: str | None = Field(None, exclude=True)
+    # Rights of the authenticated request, never returned in responses:
+    # None for every right of the user (portal session, password), the
+    # scopes of a personal token else
+    scopes: frozenset[str] | None = Field(None, exclude=True)
 
     @property
     def is_active(self) -> bool:

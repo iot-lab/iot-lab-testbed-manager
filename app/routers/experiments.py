@@ -23,8 +23,8 @@ from app.core.errors import error_detail
 from app.core.forms import read_form
 from app.core.security import (
     get_admin_user,
-    get_current_user,
     is_current_user_admin,
+    require_scopes,
     require_streaming_proxy,
 )
 from app.schemas.experiment import StreamingAccess
@@ -164,7 +164,7 @@ async def get_experiments_user_total(
 
 @router.get("/total")
 async def get_experiments_total(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("read")),
     service: ExperimentsService = Depends(get_experiments_service),
 ):
     try:
@@ -217,7 +217,7 @@ async def get_experiments(
     state: str = "Running,Terminated,Error,Waiting",
     limit: str = "500",
     offset: str = "0",
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("read")),
     service: ExperimentsService = Depends(get_experiments_service),
 ):
     try:
@@ -235,7 +235,7 @@ async def get_experiments(
 @router.get("/{id}/token")
 async def get_experiment_wstoken(
     id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("experiments")),
     admin: bool = Depends(is_current_user_admin),
     service: ExperimentService = Depends(get_experiment_service),
 ):
@@ -273,7 +273,7 @@ async def get_experiment_streaming_access(
 @router.get("/{id}/data")
 async def get_experiment_archive(
     id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("experiments")),
     service: ExperimentService = Depends(get_experiment_service),
 ):
     try:
@@ -288,7 +288,7 @@ async def get_experiment_archive(
 @router.get("/{id}/deployment")
 async def get_experiment_deployment(
     id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("read")),
     admin: bool = Depends(is_current_user_admin),
     service: ExperimentService = Depends(get_experiment_service),
 ):
@@ -303,7 +303,7 @@ async def get_experiment_deployment(
 @router.get("/{id}/nodes_ids")
 async def get_experiment_nodes_ids(
     id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("read")),
     service: ExperimentService = Depends(get_experiment_service),
 ):
     from app.schemas.nodes import _node_ids_to_range_string
@@ -337,7 +337,7 @@ async def get_experiment_nodes_ids(
 @router.get("/{id}/nodes")
 async def get_experiment_nodes(
     id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("read")),
     admin: bool = Depends(is_current_user_admin),
     service: ExperimentService = Depends(get_experiment_service),
 ):
@@ -351,7 +351,7 @@ async def get_experiment_nodes(
 @router.get("/{id}")
 async def get_experiment(
     id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("read")),
     admin: bool = Depends(is_current_user_admin),
     service: ExperimentService = Depends(get_experiment_service),
 ):
@@ -406,7 +406,7 @@ async def _parse_exp_multipart(
 @router.post("")
 async def submit_experiment(
     request: Request,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("experiments")),
     service: ExperimentService = Depends(get_experiment_service),
 ):
     try:
@@ -439,7 +439,7 @@ async def submit_experiment_as_user(
 @router.delete("/{id}")
 async def stop_experiment(
     id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("experiments")),
     admin: bool = Depends(is_current_user_admin),
     service: ExperimentService = Depends(get_experiment_service),
 ):
@@ -453,7 +453,7 @@ async def stop_experiment(
 async def reload_experiment(
     id: int,
     scheduled: dict = Body(default_factory=dict),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("experiments")),
     service: ExperimentService = Depends(get_experiment_service),
 ):
     try:
@@ -469,7 +469,7 @@ async def reload_experiment(
 async def run_experiment_scripts(
     id: int,
     request: Request,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("experiments")),
     service: ExperimentService = Depends(get_experiment_service),
 ):
     try:
@@ -503,7 +503,7 @@ async def run_experiment_scripts(
 async def kill_experiment_scripts(
     id: int,
     body: dict | list | None = Body(default=None),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("experiments")),
     service: ExperimentService = Depends(get_experiment_service),
 ):
     try:
@@ -518,7 +518,7 @@ async def kill_experiment_scripts(
 async def get_experiment_scripts_status(
     id: int,
     body: dict | list | None = Body(default=None),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("experiments")),
     service: ExperimentService = Depends(get_experiment_service),
 ):
     try:
@@ -536,7 +536,7 @@ async def get_experiment_scripts_status(
 async def send_cmd_update_nodes_binary(
     id: int,
     request: Request,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("experiments")),
     service: NodesService = Depends(get_nodes_service),
 ):
     from app.schemas.experiment import FlashBinaryFirmware
@@ -569,7 +569,7 @@ async def send_firmware_update_nodes(
     id: int,
     name: str,
     body: dict | list | None = Body(default=None),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("experiments")),
     service: NodesService = Depends(get_nodes_service),
 ):
     try:
@@ -584,7 +584,7 @@ async def send_firmware_update_nodes(
 async def send_cmd_update_nodes(
     id: int,
     request: Request,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("experiments")),
     service: NodesService = Depends(get_nodes_service),
 ):
     try:
@@ -611,7 +611,7 @@ async def send_cmd_profile_nodes(
     id: int,
     name: str,
     body: dict | list | None = Body(default=None),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("experiments")),
     service: NodesService = Depends(get_nodes_service),
 ):
     try:
@@ -626,7 +626,7 @@ async def send_cmd_profile_nodes(
 async def send_load_profile_nodes(
     id: int,
     request: Request,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("experiments")),
     service: NodesService = Depends(get_nodes_service),
 ):
     try:
@@ -653,7 +653,7 @@ async def send_cmd_nodes(
     id: int,
     cmd: str,
     body: dict | list | None = Body(default=None),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("experiments")),
     service: NodesService = Depends(get_nodes_service),
 ):
     if cmd not in _NODE_COMMANDS:

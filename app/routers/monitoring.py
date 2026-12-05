@@ -10,7 +10,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.deps import get_profiles_service
 from app.core.errors import error_detail
-from app.core.security import get_current_user
+from app.core.security import require_scopes
 from app.schemas.profile import Profile
 from app.schemas.user import User
 from app.services.profiles_service import ProfilesService
@@ -34,7 +34,7 @@ def _err(exc: Exception) -> HTTPException:
 @router.get("/{name}")
 async def get_profile(
     name: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("profiles")),
     service: ProfilesService = Depends(get_profiles_service),
 ):
     try:
@@ -47,7 +47,7 @@ async def get_profile(
 @router.get("")
 async def get_profiles(
     archi: str = "all",
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("profiles")),
     service: ProfilesService = Depends(get_profiles_service),
 ):
     try:
@@ -61,7 +61,7 @@ async def get_profiles(
 @router.post("")
 async def save_profile(
     profile: Profile = Body(...),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("profiles")),
     service: ProfilesService = Depends(get_profiles_service),
 ):
     try:
@@ -75,7 +75,7 @@ async def save_profile(
 async def modify_profile(
     name: str,
     profile: Profile = Body(...),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("profiles")),
     service: ProfilesService = Depends(get_profiles_service),
 ):
     try:
@@ -87,7 +87,7 @@ async def modify_profile(
 @router.delete("/{name}")
 async def delete_profile(
     name: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("profiles")),
     service: ProfilesService = Depends(get_profiles_service),
 ):
     try:

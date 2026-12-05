@@ -15,7 +15,7 @@ from app.core.deps import (
     get_users_service,
 )
 from app.core.errors import error_detail
-from app.core.security import get_current_user
+from app.core.security import require_scopes
 from app.schemas.streaming import StreamingDestination, StreamingDestinationInfo
 from app.schemas.user import NewPassword, StreamingUser, User
 from app.services.destinations_service import DestinationsService
@@ -41,7 +41,7 @@ def _err(exc: Exception) -> HTTPException:
 
 @router.get("/keys")
 async def get_ssh_keys(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("read")),
     service: UsersService = Depends(get_users_service),
 ):
     try:
@@ -54,11 +54,19 @@ async def get_ssh_keys(
 @router.post("/keys")
 async def set_ssh_keys(
     body: dict = Body(...),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("ssh-keys:add", "account")),
     service: UsersService = Depends(get_users_service),
 ):
     try:
         user = User(login=current_user.login, sshkeys=body.get("sshkeys", []))
+        if current_user.scopes is not None and "account" not in current_user.scopes:
+            # ssh-keys:add only: adding, never removing nor replacing a key
+            current = service.get_ssh_keys(current_user.login or "").sshkeys or []
+            if not set(current) <= set(user.sshkeys or []):
+                raise HTTPException(
+                    status.HTTP_403_FORBIDDEN,
+                    detail="Removing SSH keys needs the account scope",
+                )
         service.set_ssh_keys(user)
     except Exception as exc:
         raise _err(exc)
@@ -67,7 +75,7 @@ async def set_ssh_keys(
 @router.delete("/keys/{key_id}")
 async def delete_ssh_key(
     key_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("account")),
     service: UsersService = Depends(get_users_service),
 ):
     try:
@@ -78,7 +86,7 @@ async def delete_ssh_key(
 
 @router.get("")
 async def get_user(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("read")),
     service: UsersService = Depends(get_users_service),
 ):
     try:
@@ -90,7 +98,7 @@ async def get_user(
 
 @router.get("/streaming", response_model=StreamingUser)
 async def get_user_streaming(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("read", "streaming")),
     ldap_client: LdapClient = Depends(get_ldap_client),
 ):
     """Login and tenant (uidNumber) of the user, for the reads of the
@@ -104,7 +112,7 @@ async def get_user_streaming(
 
 @router.get("/streaming/destinations", response_model=list[StreamingDestinationInfo])
 async def get_streaming_destinations(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("destinations")),
     service: DestinationsService = Depends(get_destinations_service),
 ):
     """Destinations of the streamed measures of the user, without the
@@ -118,7 +126,7 @@ async def get_streaming_destinations(
 @router.post("/streaming/destinations")
 async def save_streaming_destination(
     destination: StreamingDestination,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("destinations")),
     service: DestinationsService = Depends(get_destinations_service),
 ):
     try:
@@ -131,7 +139,7 @@ async def save_streaming_destination(
 async def modify_streaming_destination(
     name: str,
     destination: StreamingDestination,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("destinations")),
     service: DestinationsService = Depends(get_destinations_service),
 ):
     """Replace a destination; without a secret, the stored one is kept"""
@@ -144,7 +152,7 @@ async def modify_streaming_destination(
 @router.delete("/streaming/destinations/{name}")
 async def delete_streaming_destination(
     name: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("destinations")),
     service: DestinationsService = Depends(get_destinations_service),
 ):
     """Refused while a profile streams to the destination"""
@@ -157,7 +165,7 @@ async def delete_streaming_destination(
 @router.put("/password")
 async def update_password(
     body: NewPassword,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("account")),
     service: UsersService = Depends(get_users_service),
 ):
     try:
@@ -174,7 +182,7 @@ async def update_password(
 @router.put("")
 async def modify_user(
     user: User,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("account")),
     service: UsersService = Depends(get_users_service),
 ):
     try:
@@ -186,7 +194,7 @@ async def modify_user(
 
 @router.delete("")
 async def delete_user(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scopes("account")),
     service: UsersService = Depends(get_users_service),
 ):
     try:

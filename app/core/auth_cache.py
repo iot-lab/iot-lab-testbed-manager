@@ -81,6 +81,9 @@ class AuthCache:
         self._key = os.urandom(32)
         self._users: _TtlCache[User] = _TtlCache(ttl_seconds)
         self._admins: _TtlCache[bool] = _TtlCache(ttl_seconds)
+        # Users of the tokens, by login and jti: apart from the passwords,
+        # so that a jti sent as a password never matches
+        self._token_users: _TtlCache[User] = _TtlCache(ttl_seconds)
 
     def _credentials_key(self, login: str, password: str) -> tuple:
         digest = hashlib.blake2b(password.encode(), key=self._key).digest()
@@ -92,6 +95,12 @@ class AuthCache:
     def put_user(self, login: str, password: str, user: User) -> None:
         self._users.put(self._credentials_key(login, password), user)
 
+    def get_token_user(self, login: str, jti: str) -> User | None:
+        return self._token_users.get((login, jti))
+
+    def put_token_user(self, login: str, jti: str, user: User) -> None:
+        self._token_users.put((login, jti), user)
+
     def get_admin(self, login: str) -> bool | None:
         return self._admins.get((login,))
 
@@ -101,6 +110,7 @@ class AuthCache:
     def clear(self) -> None:
         self._users.clear()
         self._admins.clear()
+        self._token_users.clear()
 
 
 @lru_cache

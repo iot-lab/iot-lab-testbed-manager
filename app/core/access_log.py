@@ -13,8 +13,10 @@ application. This middleware replaces it with one line per HTTP request (wrapped
 
 The login is the one claimed in the Basic authorization header; whether it
 authenticated shows in the status (401 when it did not). The scheme is the
-one of the authorization header (basic, bearer, other) or none: with the
+one of the authorization header (basic, bearer, other), cookie for the
+session cookie of the portal without that header, or none: with the
 User-Agent, it tells which clients still send a password before the tokens.
+A token is never written, nor the login it claims (verified later).
 The login and the User-Agent come from the client: they are escaped
 (printable ASCII kept, the rest as \\xNN) so that they can't forge fields or
 lines, and the User-Agent is cut to USER_AGENT_MAX characters.
@@ -32,6 +34,7 @@ logger = logging.getLogger("app.access")
 
 USER_AGENT_MAX = 200
 _SCHEME = re.compile(rb"[A-Za-z0-9-]{1,20}")
+SESSION_COOKIE = b"iotlab_session"
 
 
 def _header(scope: Scope, name: bytes) -> bytes | None:
@@ -55,12 +58,21 @@ def _escape(text: str, quoted: bool) -> str:
     return "".join(out)
 
 
+def _has_session_cookie(scope: Scope) -> bool:
+    cookies = _header(scope, b"cookie") or b""
+    return any(
+        part.strip().partition(b"=")[0] == SESSION_COOKIE
+        for part in cookies.split(b";")
+    )
+
+
 def _authorization(scope: Scope) -> tuple[str, str]:
     """Scheme of the authorization header and the login of a Basic one:
-    ("none", "-") without the header"""
+    ("cookie", "-") with the session cookie only, ("none", "-") without
+    either"""
     value = _header(scope, b"authorization")
     if value is None:
-        return "none", "-"
+        return ("cookie" if _has_session_cookie(scope) else "none"), "-"
     scheme, _, credentials = value.partition(b" ")
     name = scheme.decode("ascii").lower() if _SCHEME.fullmatch(scheme) else "other"
     if name != "basic":
