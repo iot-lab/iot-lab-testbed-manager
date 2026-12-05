@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 import logging
+import re
 import secrets
 from collections.abc import Callable
 
@@ -26,7 +27,7 @@ from app.core.deps import get_ldap_client, get_tokens_service
 from app.core.scopes import FORBIDDEN_IN_TOKENS
 from app.core.session import SESSION_STATE, SessionState, check_origin
 from app.core.tokens import InvalidToken, TokenClaims, verify
-from app.schemas.user import User
+from app.schemas.user import LOGIN_PATTERN, User
 from app.services.tokens_service import TokensService
 
 logger = logging.getLogger(__name__)
@@ -227,6 +228,11 @@ def authenticate_password(
         return hit
     try:
         resolved = ldap_client.resolve_login(login)
+        if not re.fullmatch(LOGIN_PATTERN, resolved):
+            # LDAP would bind "alice " as alice: a login of another form
+            # must not bind, nor escape the rate limit of its login
+            logger.info("Authentication refused, invalid login %r", resolved[:64])
+            raise _invalid_credentials()
         ldap_client.bind_user(resolved, password)
         user = ldap_client.get_user(resolved)
     except (LdapUnavailableError, *LDAP_UNAVAILABLE_ERRORS) as exc:

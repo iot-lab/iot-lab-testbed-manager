@@ -701,6 +701,34 @@ class TestLdapClientGetUserByEmail:
         assert result is None
 
 
+class TestLdapClientEscaping:
+    def test_bind_dn_value_escaped(self, ldap_settings):
+        client = LdapClient(ldap_settings)
+        conn = MagicMock()
+        conn.bind.return_value = False
+        with (
+            patch("app.clients.ldap_client.Server"),
+            patch(
+                "app.clients.ldap_client.Connection", return_value=conn
+            ) as connection,
+        ):
+            with pytest.raises(LdapException):
+                client.bind_user(" alice,ou=x ", "pass")
+        dn = connection.call_args.kwargs["user"]
+        assert dn == "uid=\\ alice\\,ou\\=x\\ ,ou=people,dc=iot-lab,dc=info"
+
+    def test_email_filter_escaped(self, ldap_settings):
+        """*@* must not match any user"""
+        client = LdapClient(ldap_settings)
+        conn = _make_conn(entries=[])
+        with patch.object(client, "_conn") as mock_ctx:
+            mock_ctx.return_value.__enter__ = MagicMock(return_value=conn)
+            mock_ctx.return_value.__exit__ = MagicMock(return_value=False)
+            assert client.resolve_login("*@*") == "*@*"
+        search_filter = conn.search.call_args.args[1]
+        assert search_filter == "(mail=\\2a@\\2a)"
+
+
 class TestLdapClientResolveLogin:
     def test_non_email_returns_as_is(self, ldap_settings):
         client = LdapClient(ldap_settings)

@@ -13,6 +13,7 @@ from datetime import datetime
 import ldap3
 from ldap3 import MODIFY_ADD, MODIFY_DELETE, MODIFY_REPLACE, Connection, Server
 from ldap3.utils.conv import escape_filter_chars
+from ldap3.utils.dn import escape_rdn
 from passlib.hash import ldap_salted_sha1
 
 from app.core.config import Settings, get_settings
@@ -181,7 +182,7 @@ class LdapClient:
         # accepts: never let it through as an authentication.
         if not login or not password:
             raise LdapException(f"Authentication failed for {login}")
-        dn = f"uid={login},{self._s.ldap_people_dn}"
+        dn = f"uid={escape_rdn(login)},{self._s.ldap_people_dn}"
         server = _server(self._s.ldap_host)
         conn = Connection(server, user=dn, password=password, auto_bind=False)
         try:
@@ -208,7 +209,7 @@ class LdapClient:
         with self._conn() as conn:
             conn.search(
                 self._s.ldap_people_dn,
-                f"(mail={email})",
+                f"(mail={escape_filter_chars(email)})",
                 attributes=self._user_attrs(),
             )
             for entry in conn.entries:

@@ -137,6 +137,10 @@ def _login(client: TestClient):
     return client.post("/auth/session", json={"login": "alice", "password": "secret"})
 
 
+def _login_as(client: TestClient, login: str):
+    return client.post("/auth/session", json={"login": login, "password": "secret"})
+
+
 def _session(
     tokens: TokensService,
     monkeypatch: pytest.MonkeyPatch,
@@ -341,6 +345,27 @@ def test_cors_never_allows_credentials(client):
         },
     )
     assert r.headers.get("access-control-allow-credentials") != "true"
+
+
+@pytest.mark.parametrize("login", ["alice ", " alice", "alice  ", "ALICE", "al"])
+def test_login_form_refused_without_bind(client, ldap, login):
+    r = _ask_token(client, login=login)
+    assert r.status_code == 401
+    assert _login_as(client, login).status_code == 401
+    r = client.get("/nodes", headers=_basic(login, "secret"))
+    assert r.status_code == 401
+    ldap.bind_user.assert_not_called()
+
+
+def test_login_variants_never_bind(client, ldap):
+    """Whitespace variants of a login have their own counter: they must
+    never reach LDAP, where they would bind as the login"""
+    ldap.bind_user.side_effect = LdapException("Authentication failed")
+    for i in range(11):
+        assert _ask_token(client, login="alice" + " " * i).status_code in (401, 429)
+    for i in range(1, 11):
+        assert _ask_token(client, login=" " * i + "alice").status_code == 401
+    assert ldap.bind_user.call_count == 1
 
 
 def test_tokens_disabled_503(client, settings, ldap):
