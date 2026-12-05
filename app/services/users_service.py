@@ -22,7 +22,7 @@ from app.clients.ldap_client import (
 )
 from app.clients.rest_client import RestClient
 from app.core.config import Settings
-from app.core.rate_limit import RESET_REQUEST_BY_ACCOUNT
+from app.core.rate_limit import RESET_REQUEST_BY_ACCOUNT, RESET_TABLE_FULL
 from app.schemas.user import Group, User, UserState
 from app.services.tokens_service import TokensService
 from app.utils.mail import send_email, send_template_email
@@ -139,6 +139,17 @@ def reset_code(
     of the account: a code is refused once the password changed."""
     message = b"\n".join([login.encode(), str(expires).encode(), *sorted(hashes)])
     return hmac.new(reset_key(ldap_password), message, hashlib.sha256).hexdigest()
+
+
+def _within_budget(key: str) -> bool:
+    """Count a reset request in the budget of an account; False (no mail)
+    over it or when the table is full"""
+    decision = RESET_REQUEST_BY_ACCOUNT.acquire(key)
+    if decision.full:
+        RESET_TABLE_FULL.warn("Password reset requests: account table full, no mail")
+    elif not decision.allowed:
+        logger.info("Password reset request over the budget of an account")
+    return decision.allowed
 
 
 def reset_link(web_url: str, login: str, expires: int, code: str) -> str:
@@ -519,12 +530,15 @@ class UsersService:
         whether the account exists: an unknown or inactive account, or a
         failure, is only logged.
 
-        The route counts the identifier asked in the request budget of the
-        account; a request by email counts the login found too, so that the
-        email and the login of an account share one budget."""
+        The budget of the account counts the identifier asked (email or
+        login), and for a request by email the login found too, so that the
+        email and the login of an account share one budget. Over the budget,
+        or with a full table: no mail, nothing else changes."""
         secret = self._settings.ldap_user_web_password
         if not secret:
             raise ResetDisabledError("Password reset disabled")
+        if not _within_budget((email or login or "").strip().lower()):
+            return
         try:
             if login:
                 if not re.match(RESET_LOGIN_PATTERN, login):
@@ -549,12 +563,8 @@ class UsersService:
         if not user.is_active:
             logger.info("Password reset requested for inactive %s", user.login)
             return
-        if not login:
-            key = user.login.lower()
-            if RESET_REQUEST_BY_ACCOUNT.retry_after(key) is not None:
-                logger.info("Password reset of %s over its budget", user.login)
-                return
-            RESET_REQUEST_BY_ACCOUNT.hit(key)
+        if not login and not _within_budget(user.login.lower()):
+            return
         try:
             hashes = await run_in_threadpool(self._ldap.get_password_hashes, user.login)
             if not hashes:

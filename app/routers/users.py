@@ -22,10 +22,11 @@ from app.core.config import Settings, get_settings
 from app.core.deps import get_destinations_service, get_users_service
 from app.core.errors import error_detail
 from app.core.rate_limit import (
+    RESET_CONFIRM_BY_CLIENT,
     RESET_CONFIRM_BY_LOGIN,
-    RESET_REQUEST_BY_ACCOUNT,
     RESET_REQUEST_BY_CLIENT,
-    RateLimit,
+    RESET_TABLE_FULL,
+    Decision,
 )
 from app.core.security import (
     get_admin_user,
@@ -128,18 +129,12 @@ RESET_DISABLED = "Password reset disabled"
 INVALID_RESET_LINK = "Invalid or expired reset link"
 
 
-def _check_rate(limits: list[tuple[RateLimit, str]]) -> None:
-    """429 with Retry-After when a key is over its limit, else count the
-    request for each key"""
-    waits = [w for limit, key in limits if (w := limit.retry_after(key)) is not None]
-    if waits:
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many password reset requests, try again later",
-            headers={"Retry-After": str(max(waits))},
-        )
-    for limit, key in limits:
-        limit.hit(key)
+def _too_many(decision: Decision) -> HTTPException:
+    return HTTPException(
+        status.HTTP_429_TOO_MANY_REQUESTS,
+        detail="Too many password reset requests, try again later",
+        headers={"Retry-After": str(decision.retry_after or 60)},
+    )
 
 
 @router.post("/reset_password", status_code=status.HTTP_202_ACCEPTED)
@@ -152,7 +147,8 @@ async def request_password_reset(
 ):
     """Mail a password reset link to the account of an email (the web
     portal) or a login. Changes nothing, answers the same for any account:
-    the lookup and the mail run after the answer."""
+    the budget of the account, the lookup and the mail run after the
+    answer. Only the limit of the client address answers 429."""
     if not settings.ldap_user_web_password:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=RESET_DISABLED)
     email = body.get("email")
@@ -167,12 +163,13 @@ async def request_password_reset(
     if len(identifier) > 254:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Invalid email")
     client = request.client.host if request.client else "-"
-    _check_rate(
-        [
-            (RESET_REQUEST_BY_CLIENT, client),
-            (RESET_REQUEST_BY_ACCOUNT, identifier),
-        ]
-    )
+    decision = RESET_REQUEST_BY_CLIENT.acquire(client)
+    if decision.full:
+        # Full of open windows: the same answer, no mail
+        RESET_TABLE_FULL.warn("Password reset requests: client table full, no mail")
+        return RESET_REQUESTED
+    if not decision.allowed:
+        raise _too_many(decision)
     background_tasks.add_task(
         service.request_password_reset,
         email=email.strip() if email else None,
@@ -183,6 +180,7 @@ async def request_password_reset(
 
 @router.post("/reset_password/confirm")
 async def confirm_password_reset(
+    request: Request,
     body: PasswordResetConfirm,
     service: UsersService = Depends(get_users_service),
     settings: Settings = Depends(get_settings),
@@ -190,7 +188,14 @@ async def confirm_password_reset(
     """New password of the account of a reset link"""
     if not settings.ldap_user_web_password:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=RESET_DISABLED)
-    _check_rate([(RESET_CONFIRM_BY_LOGIN, body.login.strip().lower())])
+    client = request.client.host if request.client else "-"
+    for limit, key in (
+        (RESET_CONFIRM_BY_CLIENT, client),
+        (RESET_CONFIRM_BY_LOGIN, body.login.strip().lower()),
+    ):
+        decision = limit.acquire(key)
+        if not decision.allowed:
+            raise _too_many(decision)
     try:
         await service.confirm_password_reset(
             body.login, body.expires, body.code, body.password

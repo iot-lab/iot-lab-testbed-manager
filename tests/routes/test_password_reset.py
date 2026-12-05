@@ -17,9 +17,10 @@ from fastapi.testclient import TestClient
 from app.clients.ldap_client import LdapException
 from app.core.config import Settings, get_settings
 from app.core.deps import get_ldap_client, get_users_service
-from app.core.rate_limit import clear_reset_limits
+from app.core.rate_limit import RateLimit, clear_reset_limits
 from app.core.security import get_admin_user, get_current_user
 from app.main import app
+from app.routers.users import RESET_REQUESTED
 from app.schemas.user import User
 from app.services.users_service import RESET_LINK_SECONDS, UsersService, reset_code
 
@@ -389,24 +390,20 @@ class TestConfirm:
 
 
 class TestRateLimits:
-    def test_request_three_per_account(self, client, mails):
+    def test_request_three_mails_per_account(self, client, mails):
         body = {"email": "alice@example.org"}
         for _ in range(3):
             r = client.post("/users/reset_password", json=body)
             assert r.status_code == 202
+        # Over the budget of the account: the same answer, no mail
         r = client.post("/users/reset_password", json={"email": "ALICE@example.org"})
-        assert r.status_code == 429
-        assert 0 < int(r.headers["Retry-After"]) <= 3600
-        assert mails.call_count == 3
-        # Another account is not limited
-        r = client.post("/users/reset_password", json={"email": "nobody@example.org"})
         assert r.status_code == 202
+        assert r.json() == RESET_REQUESTED
+        assert mails.call_count == 3
 
     def test_email_and_login_share_the_budget(self, client, mails):
         for _ in range(3):
             client.post("/users/reset_password", json={"login": "alice"})
-        # Another key for the route, the same account: no mail beyond the
-        # budget, the same answer
         r = client.post("/users/reset_password", json={"email": "alice@example.org"})
         assert r.status_code == 202
         assert mails.call_count == 3
@@ -414,15 +411,21 @@ class TestRateLimits:
     def test_requests_by_email_count_the_login(self, client, mails):
         for _ in range(3):
             client.post("/users/reset_password", json={"email": "alice@example.org"})
-        r = client.post("/users/reset_password", json={"login": "Alice"})
-        assert r.status_code == 429
+        r = client.post("/users/reset_password", json={"login": "alice"})
+        assert r.status_code == 202
         assert mails.call_count == 3
 
-    def test_request_limit_same_for_unknown_accounts(self, client):
+    def test_over_budget_known_login_same_as_unknown_login(self, client, mails):
+        """No email-to-login oracle: after the requests by email of an
+        account, its login answers as a login that does not exist"""
         for _ in range(3):
-            client.post("/users/reset_password", json={"email": "nobody@example.org"})
-        r = client.post("/users/reset_password", json={"email": "nobody@example.org"})
-        assert r.status_code == 429
+            client.post("/users/reset_password", json={"email": "alice@example.org"})
+        known = client.post("/users/reset_password", json={"login": "alice"})
+        unknown = client.post("/users/reset_password", json={"login": "nobody"})
+        assert known.status_code == unknown.status_code == 202
+        assert known.json() == unknown.json()
+        assert dict(known.headers) == dict(unknown.headers)
+        assert mails.call_count == 3
 
     def test_request_twenty_per_client(self, client):
         for index in range(20):
@@ -432,7 +435,50 @@ class TestRateLimits:
             assert r.status_code == 202
         r = client.post("/users/reset_password", json={"email": "u99@example.org"})
         assert r.status_code == 429
-        assert "Retry-After" in r.headers
+        assert 0 < int(r.headers["Retry-After"]) <= 3600
+
+    def test_request_tables_hold_200000_keys(self):
+        from app.core import rate_limit
+
+        assert rate_limit.REQUEST_MAX_KEYS == 200000
+        for table in (
+            rate_limit.RESET_REQUEST_BY_CLIENT,
+            rate_limit.RESET_REQUEST_BY_ACCOUNT,
+        ):
+            assert table._max_keys == 200000
+            assert table._evict is False
+
+    def test_full_client_table_202_no_mail(self, client, mails, monkeypatch, caplog):
+        import app.routers.users as users_router
+
+        table = RateLimit(limit=20, window=3600, max_keys=1)
+        table.acquire("other-client")
+        monkeypatch.setattr(users_router, "RESET_REQUEST_BY_CLIENT", table)
+        with caplog.at_level("WARNING", logger="app.core.rate_limit"):
+            for _ in range(2):
+                r = client.post(
+                    "/users/reset_password", json={"email": "alice@example.org"}
+                )
+                assert r.status_code == 202
+                assert r.json() == RESET_REQUESTED
+        mails.assert_not_called()
+        # Logged once per minute at most
+        assert [rec.message for rec in caplog.records].count(
+            "Password reset requests: client table full, no mail"
+        ) == 1
+
+    def test_full_account_table_202_no_mail(self, client, mails, monkeypatch, caplog):
+        import app.services.users_service as users_service
+
+        table = RateLimit(limit=3, window=3600, max_keys=1)
+        table.acquire("someone@example.org")
+        monkeypatch.setattr(users_service, "RESET_REQUEST_BY_ACCOUNT", table)
+        body = {"email": "alice@example.org"}
+        with caplog.at_level("WARNING", logger="app.core.rate_limit"):
+            r = client.post("/users/reset_password", json=body)
+        assert r.status_code == 202
+        mails.assert_not_called()
+        assert "account table full" in caplog.text
 
     def test_confirm_ten_per_login(self, client, ldap, mails):
         client.post("/users/reset_password", json={"email": "alice@example.org"})
@@ -444,6 +490,47 @@ class TestRateLimits:
         assert r.status_code == 429
         assert 0 < int(r.headers["Retry-After"]) <= 900
         assert ldap.writes == []
+
+    def test_confirm_thirty_per_client_checked_first(self, client, ldap, mails):
+        client.post("/users/reset_password", json={"email": "alice@example.org"})
+        params = _link(mails)
+        for index in range(30):
+            r = _confirm(client, dict(params, login=f"user{index}"))
+            assert r.status_code == 400
+        r = _confirm(client, params)
+        assert r.status_code == 429
+        assert 0 < int(r.headers["Retry-After"]) <= 900
+        assert ldap.writes == []
+
+    def test_flood_of_logins_never_blocks_a_confirm(
+        self, client, ldap, mails, monkeypatch
+    ):
+        """The per-login table evicts its least recently hit keys: random
+        logins can't fill it (the per-client limit is another address)"""
+        import app.routers.users as users_router
+
+        monkeypatch.setattr(
+            users_router,
+            "RESET_CONFIRM_BY_LOGIN",
+            RateLimit(limit=10, window=900, max_keys=3, evict=True),
+        )
+        monkeypatch.setattr(
+            users_router,
+            "RESET_CONFIRM_BY_CLIENT",
+            RateLimit(limit=1000, window=900, evict=True),
+        )
+        client.post("/users/reset_password", json={"email": "alice@example.org"})
+        params = _link(mails)
+        for index in range(20):
+            _confirm(client, dict(params, login=f"flood{index}"))
+        assert _confirm(client, params).status_code == 200
+        assert ldap.writes == [("alice", NEW_PASSWORD)]
+
+    def test_confirm_tables_evict(self):
+        from app.core import rate_limit
+
+        assert rate_limit.RESET_CONFIRM_BY_LOGIN._evict is True
+        assert rate_limit.RESET_CONFIRM_BY_CLIENT._evict is True
 
 
 class TestNoLdapPassword:
