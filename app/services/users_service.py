@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 from urllib.parse import urlencode
 
+from starlette.concurrency import run_in_threadpool
+
 from app.clients.ldap_client import (
     LDAP_UNAVAILABLE_ERRORS,
     LdapClient,
@@ -20,6 +22,7 @@ from app.clients.ldap_client import (
 )
 from app.clients.rest_client import RestClient
 from app.core.config import Settings
+from app.core.rate_limit import RESET_REQUEST_BY_ACCOUNT
 from app.schemas.user import Group, User, UserState
 from app.services.tokens_service import TokensService
 from app.utils.mail import send_email, send_template_email
@@ -139,8 +142,10 @@ def reset_code(
 
 
 def reset_link(web_url: str, login: str, expires: int, code: str) -> str:
-    query = urlencode({"login": login, "expires": expires, "code": code})
-    return f"{web_url.rstrip('/')}{RESET_LINK_PATH}?{query}"
+    """Link of the mail: the values in the fragment, which the browser
+    sends to no server (web server logs, analytics of the page)"""
+    fragment = urlencode({"login": login, "expires": expires, "code": code})
+    return f"{web_url.rstrip('/')}{RESET_LINK_PATH}#{fragment}"
 
 
 # ─── logging helpers ──────────────────────────────────────────────────────────
@@ -512,7 +517,11 @@ class UsersService:
         """Mail a password reset link to an active account, found by its
         email or its login. Nothing is changed and nothing tells the caller
         whether the account exists: an unknown or inactive account, or a
-        failure, is only logged."""
+        failure, is only logged.
+
+        The route counts the identifier asked in the request budget of the
+        account; a request by email counts the login found too, so that the
+        email and the login of an account share one budget."""
         secret = self._settings.ldap_user_web_password
         if not secret:
             raise ResetDisabledError("Password reset disabled")
@@ -521,9 +530,11 @@ class UsersService:
                 if not re.match(RESET_LOGIN_PATTERN, login):
                     logger.info("Password reset requested for an invalid login")
                     return
-                user: User | None = self._ldap.get_user(login)
+                user: User | None = await run_in_threadpool(self._ldap.get_user, login)
             else:
-                user = self._ldap.get_user_by_email(email or "")
+                user = await run_in_threadpool(
+                    self._ldap.get_user_by_email, email or ""
+                )
         except (LdapUnavailableError, *LDAP_UNAVAILABLE_ERRORS):
             logger.warning("Password reset request failed", exc_info=True)
             return
@@ -538,8 +549,19 @@ class UsersService:
         if not user.is_active:
             logger.info("Password reset requested for inactive %s", user.login)
             return
+        if not login:
+            key = user.login.lower()
+            if RESET_REQUEST_BY_ACCOUNT.retry_after(key) is not None:
+                logger.info("Password reset of %s over its budget", user.login)
+                return
+            RESET_REQUEST_BY_ACCOUNT.hit(key)
         try:
-            hashes = self._ldap.get_password_hashes(user.login)
+            hashes = await run_in_threadpool(self._ldap.get_password_hashes, user.login)
+            if not hashes:
+                logger.warning(
+                    "Password reset of %s: no password hash, no link", user.login
+                )
+                return
             expires = int(time.time()) + RESET_LINK_SECONDS
             code = reset_code(secret, user.login, expires, hashes)
             await _send_tmpl(
@@ -586,6 +608,9 @@ class UsersService:
             raise RuntimeError("Reset password error") from exc
         except LdapException as exc:
             raise InvalidResetCodeError("Invalid or expired reset link") from exc
+        if not hashes:
+            logger.warning("Password reset of %s: no password hash", login)
+            raise InvalidResetCodeError("Invalid or expired reset link")
         expected = reset_code(secret, login, expires, hashes)
         if not hmac.compare_digest(expected.encode(), (code or "").encode()):
             raise InvalidResetCodeError("Invalid or expired reset link")

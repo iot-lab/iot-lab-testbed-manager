@@ -23,21 +23,36 @@ def test_limit_then_retry_after():
         assert limit.retry_after("a") is None
 
 
-def test_keys_bounded():
+def test_open_windows_never_evicted():
     limit = RateLimit(limit=1, window=60, max_keys=3)
     with patch("app.core.rate_limit.time.monotonic", return_value=0.0):
-        for key in "abc":
+        limit.hit("victim")
+        for key in "ab":
             limit.hit(key)
     with patch("app.core.rate_limit.time.monotonic", return_value=30.0):
-        limit.hit("d")
-        # Nothing expired: the oldest key dropped
-        assert limit.retry_after("a") is None
-        assert limit.retry_after("b") == 30
+        # Full of open windows: a new key is refused, not counted, and the
+        # victim keeps its counter
+        assert limit.retry_after("new") == 30
+        limit.hit("new")
+        assert limit.retry_after("victim") == 30
+        assert limit.retry_after("new") == 30
     with patch("app.core.rate_limit.time.monotonic", return_value=70.0):
-        limit.hit("e")
-        # b and c expired, dropped
-        assert limit.retry_after("d") == 20
-        assert limit.retry_after("e") == 60
+        # The windows closed: dropped, room for new keys
+        assert limit.retry_after("new") is None
+        limit.hit("new")
+        assert limit.retry_after("new") == 60
+        assert limit.retry_after("victim") is None
+
+
+def test_refused_new_key_waits_for_the_first_window_to_close():
+    limit = RateLimit(limit=5, window=60, max_keys=2)
+    with patch("app.core.rate_limit.time.monotonic", return_value=0.0):
+        limit.hit("a")
+    with patch("app.core.rate_limit.time.monotonic", return_value=20.0):
+        limit.hit("b")
+        limit.hit("a")
+        # a was hit last at 20, b at 20: both close at 80
+        assert limit.retry_after("c") == 60
 
 
 def test_clear():

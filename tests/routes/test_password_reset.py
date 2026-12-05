@@ -134,7 +134,9 @@ def _link(mails: AsyncMock) -> dict[str, str]:
         "www.iot-lab.info",
         "/testbed/reset-password",
     )
-    return {k: v[0] for k, v in parse_qs(url.query).items()}
+    # In the fragment, never sent to a server: no query string
+    assert url.query == ""
+    return {k: v[0] for k, v in parse_qs(url.fragment).items()}
 
 
 def _confirm(client: TestClient, params: dict, password: str = NEW_PASSWORD):
@@ -186,6 +188,21 @@ class TestRequest:
         after = int(time.time())
         assert before + RESET_LINK_SECONDS <= expires <= after + RESET_LINK_SECONDS
         assert len(params["code"]) == 64
+
+    def test_link_values_in_the_fragment(self, client, mails):
+        client.post("/users/reset_password", json={"login": "alice"})
+        [(_, _, context, _)] = _sent(mails)
+        link = context["link"]
+        assert link.startswith(
+            "https://www.iot-lab.info/testbed/reset-password#login=alice&expires="
+        )
+        assert "?" not in link
+
+    def test_no_link_without_password_hash(self, client, ldap, mails):
+        ldap.hashes["alice"] = []
+        r = client.post("/users/reset_password", json={"login": "alice"})
+        assert r.status_code == 202
+        mails.assert_not_called()
 
     def test_by_login(self, client, mails):
         client.post("/users/reset_password", json={"login": "alice"})
@@ -344,6 +361,22 @@ class TestConfirm:
         assert _confirm(client, params).status_code == 200
         assert ldap.writes == [("alice", NEW_PASSWORD)]
 
+    @pytest.mark.parametrize("expires", ["1767225600", -1, 1767225600.5])
+    def test_expires_strict_int(self, client, expires):
+        r = client.post(
+            "/users/reset_password/confirm",
+            json={"login": "alice", "expires": expires, "code": "c", "password": "p"},
+        )
+        assert r.status_code == 422
+
+    def test_no_password_hash_refused(self, client, ldap):
+        ldap.hashes["alice"] = []
+        expires = int(time.time()) + 600
+        code = reset_code(SECRET, "alice", expires, [])
+        r = _confirm(client, {"login": "alice", "expires": str(expires), "code": code})
+        assert r.status_code == 400
+        assert ldap.writes == []
+
     def test_missing_fields_422(self, client):
         r = client.post("/users/reset_password/confirm", json={"login": "alice"})
         assert r.status_code == 422
@@ -368,6 +401,22 @@ class TestRateLimits:
         # Another account is not limited
         r = client.post("/users/reset_password", json={"email": "nobody@example.org"})
         assert r.status_code == 202
+
+    def test_email_and_login_share_the_budget(self, client, mails):
+        for _ in range(3):
+            client.post("/users/reset_password", json={"login": "alice"})
+        # Another key for the route, the same account: no mail beyond the
+        # budget, the same answer
+        r = client.post("/users/reset_password", json={"email": "alice@example.org"})
+        assert r.status_code == 202
+        assert mails.call_count == 3
+
+    def test_requests_by_email_count_the_login(self, client, mails):
+        for _ in range(3):
+            client.post("/users/reset_password", json={"email": "alice@example.org"})
+        r = client.post("/users/reset_password", json={"login": "Alice"})
+        assert r.status_code == 429
+        assert mails.call_count == 3
 
     def test_request_limit_same_for_unknown_accounts(self, client):
         for _ in range(3):

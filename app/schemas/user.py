@@ -90,7 +90,7 @@ class PasswordResetConfirm(BaseModel):
     """New password of an account, with the code of its reset link"""
 
     login: str = Field(max_length=64)
-    expires: int
+    expires: int = Field(strict=True, ge=0)
     code: str = Field(max_length=128)
     password: str = Field(max_length=256)
 

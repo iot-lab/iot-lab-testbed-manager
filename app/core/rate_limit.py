@@ -110,6 +110,7 @@ class RateLimit:
         self._lock = threading.Lock()
 
     def _prune(self, now: float) -> None:
+        """Drop the keys whose window is over"""
         expired = [
             key
             for key, hits in self._hits.items()
@@ -117,13 +118,22 @@ class RateLimit:
         ]
         for key in expired:
             del self._hits[key]
-        while len(self._hits) >= self._max_keys:
-            del self._hits[next(iter(self._hits))]
+
+    def _full(self, key: str, now: float) -> bool:
+        """No room for a new key, once the closed windows are dropped"""
+        if key in self._hits or len(self._hits) < self._max_keys:
+            return False
+        self._prune(now)
+        return len(self._hits) >= self._max_keys
 
     def retry_after(self, key: str) -> int | None:
-        """Seconds to wait when the key is over its limit, else None"""
+        """Seconds to wait when the key is over its limit, or when it is new
+        and no key can be added; else None"""
         now = time.monotonic()
         with self._lock:
+            if self._full(key, now):
+                closes = min(hits[-1] for hits in self._hits.values())
+                return max(1, math.ceil(self._window - (now - closes)))
             hits = self._hits.get(key)
             if hits is None:
                 return None
@@ -134,11 +144,12 @@ class RateLimit:
             return max(1, math.ceil(self._window - (now - hits[0])))
 
     def hit(self, key: str) -> None:
-        """Count a request of the key"""
+        """Count a request of the key; not counted when no key can be added
+        (retry_after refuses it)"""
         now = time.monotonic()
         with self._lock:
-            if key not in self._hits and len(self._hits) >= self._max_keys:
-                self._prune(now)
+            if self._full(key, now):
+                return
             self._hits.setdefault(key, deque()).append(now)
 
     def clear(self) -> None:
