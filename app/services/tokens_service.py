@@ -19,7 +19,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app.core.config import Settings
@@ -32,6 +32,10 @@ TOUCH_INTERVAL_SECONDS = 3600
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _parse(value: str) -> datetime:
+    return datetime.fromisoformat(value)
 
 
 class TokensService:
@@ -133,6 +137,25 @@ class TokensService:
         self._touched.pop(jti, None)
         return True
 
+    def shorten(self, login: str, jti: str, seconds: float) -> bool:
+        """Make a token expire in `seconds` when it expires later (or
+        never); False when it is unknown or already expires by then. Atomic:
+        of concurrent calls on one token, one only returns True (the time
+        is taken under the lock, so a later call never has an earlier
+        limit)."""
+        with self._locked(login):
+            until = _now() + timedelta(seconds=seconds)
+            records = self._read(login)
+            for r in records:
+                if r["jti"] != jti:
+                    continue
+                if r["expires"] is not None and _parse(r["expires"]) <= until:
+                    return False
+                r["expires"] = until.astimezone(UTC).isoformat()
+                self._write(login, self._live(records))
+                return True
+        return False
+
     def revoke_all(self, login: str) -> int:
         with self._locked(login):
             records = self._read(login)
@@ -145,9 +168,16 @@ class TokensService:
 
     def is_valid(self, claims: TokenClaims) -> bool:
         """Read the file at each call: a cache keyed on the mtime can miss a
-        revocation written in the same mtime tick as the previous write"""
+        revocation written in the same mtime tick as the previous write.
+        The record's expiry counts besides the exp claim: a renewed session
+        is shortened in the store only."""
+        now = _now()
         try:
-            return any(r["jti"] == claims.jti for r in self._read(claims.sub))
+            return any(
+                r["jti"] == claims.jti
+                and (r["expires"] is None or _parse(r["expires"]) > now)
+                for r in self._read(claims.sub)
+            )
         except (OSError, ValueError, KeyError, TypeError):
             logger.warning("Tokens of %s can't be read", claims.sub)
             return False

@@ -4,7 +4,9 @@
 """Tests for the endpoints of the personal tokens and of the portal session."""
 
 import base64
+import threading
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -25,7 +27,12 @@ from app.core.deps import (
 )
 from app.core.rate_limit import get_login_limiter
 from app.core.scopes import DEFAULT_SCOPES
-from app.core.session import SESSION_COOKIE, SESSION_MAX_AGE_SECONDS
+from app.core.session import (
+    SESSION_COOKIE,
+    SESSION_MAX_AGE_SECONDS,
+    SessionState,
+    renew_session,
+)
 from app.core.tokens import verify
 from app.main import app
 from app.schemas.user import User
@@ -256,13 +263,84 @@ def test_token_rate_limited(client, ldap):
     assert r.status_code == 429
     assert 0 < int(r.headers["Retry-After"]) <= 60
     assert ldap.bind_user.call_count == 10
-    # the session login shares the limit of the login
+    # the session login shares the limit of the login, so does its email
     assert _login(client).status_code == 429
+    ldap.resolve_login.side_effect = lambda login: login.split("@")[0]
+    assert _ask_token(client, login="alice@example.org").status_code == 429
     # another login is not limited
     r = client.post(
         "/auth/token", json={"login": "bobby", "password": "x", "name": "ci"}
     )
     assert r.status_code == 401
+
+
+def test_rate_limit_per_login_across_addresses(client, ldap):
+    ldap.bind_user.side_effect = LdapException("Authentication failed")
+    for i in range(11):
+        other = TestClient(app, client=(f"192.0.2.{i}", 40000))
+        r = _ask_token(other)
+    assert r.status_code == 429
+    assert int(r.headers["Retry-After"]) > 0
+    assert ldap.bind_user.call_count == 10
+
+
+def test_rate_limit_per_address_across_logins(client, ldap):
+    ldap.bind_user.side_effect = LdapException("Authentication failed")
+    for i in range(60):
+        assert _ask_token(client, login=f"user{i}").status_code == 401
+    r = _ask_token(client, login="user60")
+    assert r.status_code == 429
+    assert int(r.headers["Retry-After"]) > 0
+    # another address is not limited
+    other = TestClient(app, client=("192.0.2.1", 40000))
+    assert _ask_token(other, login="user61").status_code == 401
+
+
+def test_old_password_cannot_mint_after_change(client, tokens, ldap):
+    """The auth cache never serves an issuance: after a password change the
+    old password is refused at once"""
+    _ask_token(client)  # fills the auth cache with the old password
+    r = client.put(
+        "/user/password",
+        json={
+            "old_password": "secret",
+            "new_password": "NewPassw0rd!",
+            "confirm_new_password": "NewPassw0rd!",
+        },
+        headers=_basic("alice", "secret"),
+    )
+    assert r.status_code == 200
+    assert tokens.list("alice") == []
+
+    def bind(login: str, password: str) -> None:
+        if password == "secret":
+            raise LdapException("Authentication failed")
+
+    ldap.bind_user.side_effect = bind
+    assert _ask_token(client).status_code == 401
+    assert _login(client).status_code == 401
+    r = client.post(
+        "/user/tokens", json={"name": "x"}, headers=_basic("alice", "secret")
+    )
+    assert r.status_code == 401
+    assert tokens.list("alice") == []
+    # the new password works
+    assert _ask_token(client, password="NewPassw0rd!").status_code == 200
+
+
+def test_cors_never_allows_credentials(client):
+    _use(client, _login(client).cookies[SESSION_COOKIE])
+    r = client.get("/nodes", headers={"Origin": "https://evil.example"})
+    assert r.headers.get("access-control-allow-credentials") != "true"
+    assert r.headers.get("access-control-allow-origin") == "*"
+    r = client.options(
+        "/nodes",
+        headers={
+            "Origin": "https://evil.example",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert r.headers.get("access-control-allow-credentials") != "true"
 
 
 def test_tokens_disabled_503(client, settings, ldap):
@@ -374,10 +452,21 @@ def test_session_sliding_and_one_year_cap(client, settings, tokens, monkeypatch)
     assert claims.kind == "session"
     assert claims.auth_time == old_claims.auth_time
     assert claims.jti != record["jti"]
-    assert [t["jti"] for t in tokens.list("alice")] == [claims.jti]
-    assert client.get("/nodes").status_code == 401  # the old cookie
+    # the old cookie: valid 60 s more (parallel requests), no new session
+    jtis = {t["jti"]: t["expires"] for t in tokens.list("alice")}
+    assert set(jtis) == {record["jti"], claims.jti}
+    left = datetime.fromisoformat(jtis[record["jti"]]) - datetime.now(UTC)
+    assert 50 < left.total_seconds() <= 60
+    r = client.get("/nodes")
+    assert r.status_code == 200
+    assert "set-cookie" not in r.headers
+    assert len(tokens.list("alice")) == 2
+    later = datetime.now(UTC) + timedelta(seconds=61)
+    monkeypatch.setattr(tokens_module, "_now", lambda: later)
+    assert client.get("/nodes").status_code == 401
     _use(client, new)
     assert client.get("/nodes").status_code == 200
+    monkeypatch.undo()
 
     # near one year: renewed up to auth_time + 1 year only
     tokens.revoke_all("alice")
@@ -397,6 +486,21 @@ def test_session_sliding_and_one_year_cap(client, settings, tokens, monkeypatch)
     assert r.status_code == 200
     assert "set-cookie" not in r.headers
     assert [t["jti"] for t in tokens.list("alice")] == [record["jti"]]
+
+
+def test_concurrent_renewals_open_one_session(tokens, settings, monkeypatch):
+    old, _ = _session(tokens, monkeypatch, age=2 * DAY, auth_age=3 * DAY)
+    state = SessionState(claims=verify(old, settings), tokens=tokens, settings=settings)
+    barrier = threading.Barrier(4)
+
+    def renew(_: int) -> tuple[str, int] | None:
+        barrier.wait()
+        return renew_session(state)
+
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(renew, range(4)))
+    assert len([r for r in results if r is not None]) == 1
+    assert len(tokens.list("alice")) == 2
 
 
 def test_session_renewed_on_error_response(client, tokens, monkeypatch):

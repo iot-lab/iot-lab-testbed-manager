@@ -4,20 +4,24 @@
 """Rate limit of the password logins that issue a token (/auth/token,
 /auth/session)
 
+Two counters, both checked: per login (10 per minute, whatever the
+address: password guessing on one account) and per client address (60 per
+minute, whatever the login: one address spraying logins). The address is
+the one uvicorn gives, from X-Forwarded-For of the trusted proxies only
+(FORWARDED_ALLOW_IPS).
+
 In memory, per uvicorn worker: with N workers a client gets at most N times
-the limit, enough to slow down password guessing without a shared store.
-The key is the pair of the login and the client address, so that a
-classroom behind one address is not blocked by one of its users.
+the limits, enough to slow down password guessing without a shared store.
 """
 
 import math
 import threading
 import time
 from collections import deque
-from functools import lru_cache
 
 LOGIN_LIMIT = 10
-LOGIN_WINDOW_SECONDS = 60.0
+ADDRESS_LIMIT = 60
+WINDOW_SECONDS = 60.0
 # Keys kept at most; past it, the keys without a recent call are dropped
 MAX_KEYS = 10000
 
@@ -27,34 +31,66 @@ class RateLimiter:
         self._limit = limit
         self._window = window
         self._max_keys = max_keys
-        self._calls: dict[tuple[str, str], deque[float]] = {}
-        self._lock = threading.Lock()
+        self._calls: dict[str, deque[float]] = {}
 
     def _prune(self, now: float) -> None:
         for key in [k for k, c in self._calls.items() if now - c[-1] >= self._window]:
             del self._calls[key]
 
-    def hit(self, key: tuple[str, str]) -> int:
-        """Count a call; 0 when allowed, else the seconds to wait"""
+    def _recent(self, key: str, now: float) -> deque[float]:
+        calls = self._calls.get(key)
+        if calls is None:
+            if len(self._calls) >= self._max_keys:
+                self._prune(now)
+            calls = self._calls[key] = deque()
+        while calls and now - calls[0] >= self._window:
+            calls.popleft()
+        return calls
+
+    def retry_after(self, key: str, now: float) -> int:
+        """0 when a call is allowed, else the seconds to wait"""
+        calls = self._recent(key, now)
+        if len(calls) < self._limit:
+            return 0
+        return max(1, math.ceil(self._window - (now - calls[0])))
+
+    def record(self, key: str, now: float) -> None:
+        self._recent(key, now).append(now)
+
+    def clear(self) -> None:
+        self._calls.clear()
+
+
+class LoginLimiter:
+    def __init__(self) -> None:
+        self._logins = RateLimiter(LOGIN_LIMIT, WINDOW_SECONDS)
+        self._addresses = RateLimiter(ADDRESS_LIMIT, WINDOW_SECONDS)
+        self._lock = threading.Lock()
+
+    def hit(self, login: str, address: str) -> int:
+        """Count a login attempt; 0 when allowed, else the seconds to wait
+        (the attempt is then not counted)"""
         now = time.monotonic()
+        key = login.lower()
         with self._lock:
-            calls = self._calls.get(key)
-            if calls is None:
-                if len(self._calls) >= self._max_keys:
-                    self._prune(now)
-                calls = self._calls[key] = deque()
-            while calls and now - calls[0] >= self._window:
-                calls.popleft()
-            if len(calls) >= self._limit:
-                return max(1, math.ceil(self._window - (now - calls[0])))
-            calls.append(now)
+            wait = max(
+                self._logins.retry_after(key, now),
+                self._addresses.retry_after(address, now),
+            )
+            if wait:
+                return wait
+            self._logins.record(key, now)
+            self._addresses.record(address, now)
             return 0
 
     def clear(self) -> None:
         with self._lock:
-            self._calls.clear()
+            self._logins.clear()
+            self._addresses.clear()
 
 
-@lru_cache
-def get_login_limiter() -> RateLimiter:
-    return RateLimiter(LOGIN_LIMIT, LOGIN_WINDOW_SECONDS)
+_limiter = LoginLimiter()
+
+
+def get_login_limiter() -> LoginLimiter:
+    return _limiter

@@ -123,7 +123,9 @@ app.add_middleware(StripTrailingSlashMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    # Never the cookie nor the browser's credentials across origins: any
+    # origin is allowed, a script of another site must not act as the user
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )

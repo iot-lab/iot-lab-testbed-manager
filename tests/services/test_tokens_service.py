@@ -178,3 +178,48 @@ def test_touch_once_per_hour_across_instances(settings: Settings) -> None:
     two.touch(claims)
     assert path.stat().st_mtime_ns == mtime
     assert two.list("alice")[0]["last_used"] == first
+
+
+def test_expired_record_is_invalid(
+    svc: TokensService, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record's expiry decides, not only the exp claim: a shortened
+    record ends the token"""
+    value, _ = _create(svc, expires=datetime.now(UTC) + timedelta(days=1))
+    claims = verify(value, settings)
+    assert svc.is_valid(claims)
+    later = datetime.now(UTC) + timedelta(days=2)
+    monkeypatch.setattr("app.services.tokens_service._now", lambda: later)
+    assert not svc.is_valid(claims)
+
+
+def test_never_expiring_record_is_valid(svc: TokensService, settings: Settings) -> None:
+    value, _ = _create(svc)
+    assert svc.is_valid(verify(value, settings))
+
+
+def test_shorten(
+    svc: TokensService, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    value, record = _create(svc, expires=datetime.now(UTC) + timedelta(days=30))
+    claims = verify(value, settings)
+    assert svc.shorten("alice", record["jti"], 60)
+    until = datetime.fromisoformat(svc.list("alice")[0]["expires"])
+    left = (until - datetime.now(UTC)).total_seconds()
+    assert 55 < left <= 60
+    assert svc.is_valid(claims)
+    # already shorter: not shortened again, nor lengthened
+    assert not svc.shorten("alice", record["jti"], 60)
+    assert not svc.shorten("alice", record["jti"], 120)
+    assert svc.list("alice")[0]["expires"] == until.isoformat()
+    assert not svc.shorten("alice", "unknown", 60)
+    later = until + timedelta(seconds=1)
+    monkeypatch.setattr("app.services.tokens_service._now", lambda: later)
+    assert not svc.is_valid(claims)
+
+
+def test_shorten_never_expiring(svc: TokensService) -> None:
+    _, record = _create(svc)
+    assert svc.shorten("alice", record["jti"], 60)
+    assert svc.list("alice")[0]["expires"] is not None
+    assert not svc.shorten("alice", record["jti"], 60)

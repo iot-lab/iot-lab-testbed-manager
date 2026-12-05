@@ -22,8 +22,12 @@ COPY LICENSE NOTICE ./
 
 USER appuser
 
+# Proxies trusted for X-Forwarded-For and X-Forwarded-Proto, read by
+# uvicorn itself: set it to the address of the reverse proxy. A client
+# address taken from an untrusted header would defeat the login rate limit.
 ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    FORWARDED_ALLOW_IPS=127.0.0.1
 
 EXPOSE 8081
 
@@ -31,5 +35,4 @@ CMD ["python", "-m", "uvicorn", "app.main:app", \
      "--host", "0.0.0.0", \
      "--port", "8081", \
      "--workers", "4", \
-     "--proxy-headers", \
-     "--forwarded-allow-ips", "*"]
+     "--proxy-headers"]

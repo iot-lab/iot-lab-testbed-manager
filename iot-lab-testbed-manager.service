@@ -13,8 +13,7 @@ ExecStart=/opt/iot-lab/testbed-manager/venv/bin/uvicorn app.main:app \
     --host 127.0.0.1 \
     --port 8081 \
     --workers 4 \
-    --proxy-headers \
-    --forwarded-allow-ips "*"
+    --proxy-headers
 Restart=on-failure
 RestartSec=5s
 

@@ -7,7 +7,8 @@ CSRF check
 The cookie holds a token of kind session (HttpOnly, SameSite=Strict, path
 of the API, Max-Age 30 days). A request authenticated by a session issued
 more than a day ago gets a new cookie (SessionRenewalMiddleware): a new
-session with the same auth_time, the old one revoked. A session never
+session with the same auth_time, the old one valid one minute more (the
+requests sent in parallel with it). A session never
 lives past auth_time + 1 year: the user logs in again with the password.
 
 A state-changing request authenticated by the cookie whose Origin header is
@@ -33,6 +34,8 @@ SESSION_COOKIE = "iotlab_session"
 SESSION_MAX_AGE_SECONDS = 30 * 86400
 SESSION_RENEW_AFTER_SECONDS = 86400
 SESSION_LIFETIME_SECONDS = 365 * 86400
+# The old session of a renewal stays valid this long
+RENEW_GRACE_SECONDS = 60
 SESSION_NAME = "portal"
 # Key of the request state: the session that authenticated the request
 SESSION_STATE = "session"
@@ -106,11 +109,13 @@ def renewal_due(claims: TokenClaims, now: int) -> bool:
 
 
 def renew_session(session: SessionState) -> tuple[str, int] | None:
-    """Replace a session by a new one (blocking). None when another request
-    renewed or revoked it first (logout, password change): only the request
-    that revokes the old session opens the new one."""
+    """Replace a session by a new one (blocking). The old one stays valid
+    RENEW_GRACE_SECONDS more, for the requests sent in parallel with it.
+    None when another request renewed it first or it was revoked (logout,
+    password change): only the request that shortens the old session opens
+    the new one."""
     claims = session.claims
-    if not session.tokens.revoke(claims.sub, claims.jti):
+    if not session.tokens.shorten(claims.sub, claims.jti, RENEW_GRACE_SECONDS):
         return None
     return open_session(session.tokens, claims.sub, claims.uid, claims.auth_time)
 
@@ -145,8 +150,8 @@ def _cookie_header(value: str, max_age: int, settings: Settings) -> bytes:
 class SessionRenewalMiddleware:
     """Adds the cookie of a renewed session to the response of a request
     authenticated by a session due for renewal (SESSION_STATE, set by the
-    authentication). Any response, errors included: the old session is
-    revoked once the renewal is done."""
+    authentication). Any response, errors included: the old session ends
+    a minute after the renewal."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app

@@ -27,6 +27,7 @@ from app.clients.ldap_client import (
     LdapException,
     LdapUnavailableError,
 )
+from app.core.access_log import AUTH_SCHEME
 from app.core.config import Settings, get_settings
 from app.core.deps import get_ldap_client, get_tokens_service
 from app.core.rate_limit import get_login_limiter
@@ -35,6 +36,7 @@ from app.core.security import (
     authenticate_password,
     is_admin_login,
     require_scopes,
+    resolve_login,
 )
 from app.core.session import (
     SESSION_COOKIE,
@@ -68,9 +70,10 @@ def _require_enabled(settings: Settings) -> None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "tokens disabled")
 
 
-def _rate_limit(request: Request, login: str) -> None:
+def _rate_limit(request: Request, login: str, ldap_client: LdapClient) -> None:
+    """Per login (an email counts as its login) and per client address"""
     client = request.client.host if request.client else "-"
-    wait = get_login_limiter().hit((login.lower(), client))
+    wait = get_login_limiter().hit(resolve_login(login, ldap_client), client)
     if wait:
         logger.warning("Login rate limit reached for %s from %s", login, client)
         raise HTTPException(
@@ -83,9 +86,10 @@ def _rate_limit(request: Request, login: str) -> None:
 def _login(
     request: Request, login: str, password: str, ldap_client: LdapClient
 ) -> tuple[User, int]:
-    """The user of a password and its uidNumber, rate limited"""
-    _rate_limit(request, login)
-    user = authenticate_password(login, password, ldap_client)
+    """The user of a password and its uidNumber, rate limited; always an
+    LDAP bind, never the auth cache"""
+    _rate_limit(request, login, ldap_client)
+    user = authenticate_password(login, password, ldap_client, cached=False)
     return user, _uid(ldap_client, user.login or login)
 
 
@@ -261,12 +265,18 @@ def list_tokens(
 @tokens_router.post("", response_model=TokenCreated)
 def create_user_token(
     body: TokenCreate,
+    request: Request,
     current_user: User = Depends(require_scopes("tokens")),
+    basic: HTTPBasicCredentials | None = Depends(_basic_optional),
     ldap_client: LdapClient = Depends(get_ldap_client),
     settings: Settings = Depends(get_settings),
     tokens: TokensService = Depends(get_tokens_service),
 ) -> TokenCreated:
+    """A personal token for the session or the password; a password is
+    bound again, never taken from the auth cache"""
     _require_enabled(settings)
+    if getattr(request.state, AUTH_SCHEME, None) == "basic" and basic is not None:
+        authenticate_password(basic.username, basic.password, ldap_client, cached=False)
     login = current_user.login or ""
     return _create(body, login, _uid(ldap_client, login), ldap_client, tokens)
 

@@ -200,16 +200,31 @@ def get_current_user(
     return user
 
 
-def authenticate_password(login: str, password: str, ldap_client: LdapClient) -> User:
+def resolve_login(login: str, ldap_client: LdapClient) -> str:
+    """The login of a login or an email; 503 when LDAP is down"""
+    try:
+        return ldap_client.resolve_login(login)
+    except (LdapUnavailableError, *LDAP_UNAVAILABLE_ERRORS) as exc:
+        raise _ldap_unavailable(login, exc) from exc
+    except LdapException:
+        return login
+
+
+def authenticate_password(
+    login: str, password: str, ldap_client: LdapClient, cached: bool = True
+) -> User:
     """The user of a login (or an email) and its password: an LDAP bind,
-    cached for auth_cache_seconds. 401 when refused, 503 when LDAP is down."""
+    cached for auth_cache_seconds. 401 when refused, 503 when LDAP is down.
+
+    cached=False always binds: for the issuance of a token or a session, an
+    old password (changed within the cache time) must never be accepted."""
     if login != login.lower():
         raise _invalid_credentials()
 
     cache = get_auth_cache()
-    cached = cache.get_user(login, password)
-    if cached is not None:
-        return cached
+    hit = cache.get_user(login, password) if cached else None
+    if hit is not None:
+        return hit
     try:
         resolved = ldap_client.resolve_login(login)
         ldap_client.bind_user(resolved, password)
