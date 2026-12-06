@@ -1493,20 +1493,82 @@ class TestSubmitImages:
                 await svc.submit_experiment(self._exp("oci"), {}, {}, "a")
         a8_oar.submit_job.assert_not_called()
 
-    async def test_submit_site_manager_unreachable(self, svc, a8_oar):
+    @pytest.mark.parametrize("image", ["yocto:dunfell", "oci"])
+    async def test_submit_site_manager_unreachable(self, svc, a8_oar, image):
         with respx.mock:
             respx.get("http://grenoble.iot-lab.info/images").mock(
                 side_effect=httpx.ConnectError("refused")
             )
-            with pytest.raises(ValueError, match="Images offered on grenoble unknown"):
-                await svc.submit_experiment(self._exp("yocto:dunfell"), {}, {}, "a")
+            with pytest.raises(ValueError) as exc:
+                await svc.submit_experiment(self._exp(image), {}, {}, "a")
+        assert str(exc.value) == (
+            f"{_A8}: image {image} refused, images of site grenoble unavailable"
+        )
         a8_oar.submit_job.assert_not_called()
+
+    @pytest.mark.parametrize("image", ["docker.io/a/b:1", "oci:docker.io/a/b:1"])
+    async def test_submit_user_image_offers_unknown(self, svc, a8_oar, image):
+        """Offers never read: the images of the users accepted as before"""
+        with respx.mock:
+            respx.get("http://grenoble.iot-lab.info/images").mock(
+                side_effect=httpx.ConnectError("refused")
+            )
+            assert await svc.submit_experiment(self._exp(image), {}, {}, "a") == {
+                "id": 99
+            }
+
+    async def test_submit_stale_offers(self, svc, a8_oar, caplog):
+        clock = [1000.0]
+        svc._site_images._clock = lambda: clock[0]
+        with respx.mock:
+            route = respx.get("http://grenoble.iot-lab.info/images").mock(
+                side_effect=[
+                    httpx.Response(200, text=_GRENOBLE_IMAGES),
+                    httpx.ConnectError("refused"),
+                ]
+            )
+            await svc.submit_experiment(self._exp("yocto:dunfell"), {}, {}, "a")
+            clock[0] += 301
+            # the refresh fails: the last good read decides
+            await svc.submit_experiment(self._exp("yocto:walnascar"), {}, {}, "a")
+            with pytest.raises(ValueError, match="image oci not offered"):
+                await svc.submit_experiment(self._exp("oci"), {}, {}, "a")
+        assert route.call_count == 2
+        assert "Images of grenoble unreadable" in caplog.text
+        assert "offers of 301 s ago kept" in caplog.text
 
     async def test_submit_site_without_site_manager(self, svc, oar, svc_settings):
         svc_settings.site_manager_map = {}
         oar.get_nodes_properties_by_na.return_value = {
             _A8: {"site": "grenoble", "archi": "a8:at86rf231"}
         }
-        with pytest.raises(ValueError, match="Unknown site 'grenoble'"):
+        with pytest.raises(ValueError, match="images of site grenoble unavailable"):
             await svc.submit_experiment(self._exp("oci"), {}, {}, "a")
         oar.submit_job.assert_not_called()
+
+    async def test_reload_image_not_offered(self, svc, a8_oar, svc_settings):
+        a8_oar.get_job_details.return_value = _make_job(state="Terminated")
+        exp = PhysicalNodesExperiment.model_validate_json(self._exp("yocto:dunfell"))
+        _write_exp_file(svc_settings, "alice", 42, exp)
+        offers = _GRENOBLE_IMAGES.replace(', "dunfell"', "")
+        with respx.mock:
+            respx.get("http://grenoble.iot-lab.info/images").mock(
+                return_value=httpx.Response(200, text=offers)
+            )
+            with pytest.raises(ValueError) as exc:
+                await svc.reload_experiment(42, "alice", {})
+        assert str(exc.value) == (
+            f"{_A8}: image yocto:dunfell not offered on grenoble for a8 nodes "
+            "(offered: yocto:walnascar)"
+        )
+        a8_oar.submit_job.assert_not_called()
+
+    async def test_reload_image_offered(self, svc, a8_oar, svc_settings):
+        a8_oar.get_job_details.return_value = _make_job(state="Terminated")
+        exp = PhysicalNodesExperiment.model_validate_json(self._exp("yocto:dunfell"))
+        _write_exp_file(svc_settings, "alice", 42, exp)
+        with respx.mock:
+            respx.get("http://grenoble.iot-lab.info/images").mock(
+                return_value=httpx.Response(200, text=_GRENOBLE_IMAGES)
+            )
+            assert await svc.reload_experiment(42, "alice", {}) == {"id": 99}

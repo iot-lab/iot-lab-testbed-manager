@@ -113,7 +113,7 @@ class TestSiteYocto:
             )
             r = images_client.get("/sites/grenoble/yocto")
         assert r.status_code == 503
-        assert "site manager grenoble" in r.json()["message"]
+        assert r.json()["message"] == "images of site grenoble unavailable"
 
     def test_site_images_invalid_answer_503(self, images_client):
         with respx.mock:
@@ -148,3 +148,17 @@ class TestSiteYocto:
     def test_needs_authentication(self):
         client = TestClient(app, raise_server_exceptions=False)
         assert client.get("/sites/grenoble/yocto").status_code == 401
+
+    def test_site_images_stale(self, images_client, clock):
+        with respx.mock:
+            respx.get(f"{_SITE_MANAGER}/images").mock(
+                side_effect=[
+                    httpx.Response(200, json=_IMAGES),
+                    httpx.ConnectError("refused"),
+                ]
+            )
+            first = images_client.get("/sites/grenoble/yocto")
+            clock.now += 301
+            stale = images_client.get("/sites/grenoble/yocto")
+        assert stale.status_code == 200
+        assert stale.json() == first.json()

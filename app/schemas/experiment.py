@@ -241,8 +241,9 @@ class _ExperimentBase(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _portal_image_associations(cls, data: Any) -> Any:
-        """Top-level imageassociations of portal 1.5 (deprecated), merged
-        into associations.image as the CLI sends them"""
+        """Top-level imageassociations (deprecated), merged into
+        associations.image: compatibility for the API clients sending it
+        (no released portal does, portal 1.5 sends associations.image)"""
         if not isinstance(data, dict) or "imageassociations" not in data:
             return data
         data = dict(data)
@@ -378,7 +379,9 @@ class _ExperimentBase(BaseModel):
     ) -> None:
         """Images chosen offered by the site of each node for its archi
         (offers: per site, the answer of its site manager); after
-        check_experiment"""
+        check_experiment. On a site absent from offers (its offers are
+        unknown) the images of the users are accepted as before the image
+        choice, yocto:<distro> and oci refused."""
         archi_by_node = self._archi_by_node(nodes_properties)
         site_by_node = self._site_by_node(nodes_properties)
         for ia in self.get_image_associations():
@@ -388,7 +391,14 @@ class _ExperimentBase(BaseModel):
             for node in ia.nodes or []:
                 site = site_by_node.get(node, "")
                 archi = archi_base(archi_by_node.get(node, ""))
-                site_offers = offers.get(site, {})
+                if site not in offers:
+                    if image.startswith(YOCTO_PREFIX) or image == OCI:
+                        raise ValueError(
+                            f"{node}: image {image} refused, images of site "
+                            f"{site} unavailable"
+                        )
+                    continue
+                site_offers = offers[site]
                 if not image_offered(site_offers, archi, image):
                     raise ValueError(
                         f"{node}: image {image} not offered on {site} for "

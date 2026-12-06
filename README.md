@@ -140,12 +140,14 @@ Authentication is HTTP Basic, verified against LDAP. Admin endpoints additionall
 An experiment chooses the image of its open Linux nodes in
 `associations.image` (`imagename`, `nodes`): `yocto:<distro>`, `oci` (the
 OCI image of the site) or `oci:<reference>` (an image of the user); a bare
-reference is read as `oci:<reference>`, and the top-level
-`imageassociations` of portal 1.5 is merged in (both deprecated). Without
-choice the nodes boot their default image. At submission the choices are
-checked against the images the site of each node offers for its archi
-(site manager `GET /images`): a choice not offered, or a site manager that
-can't tell, refuses the submission (400).
+reference is read as `oci:<reference>` (deprecated). A top-level
+`imageassociations` is merged in, for the API clients sending it (no
+released portal does). Without choice the nodes boot their default image.
+At submission and reload the choices are checked against the images the
+site of each node offers for its archi (site manager `GET /images`, the
+last good read kept while it can't be read): a choice not offered refuses
+the submission (400). On a site whose offers are unknown, the images of the
+users are accepted as before, `yocto:<distro>` and `oci` refused.
 
 ### Radio links
 

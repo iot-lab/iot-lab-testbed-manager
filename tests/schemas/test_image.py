@@ -184,7 +184,8 @@ class TestSiteImageAssociations:
 
 
 def test_submit_portal_imageassociations_reach_sites() -> None:
-    """Portal 1.5 sends the images as a top-level imageassociations"""
+    """A top-level imageassociations (API clients; no released portal sends
+    it) reaches the sites"""
     a8 = "a8-1.grenoble.iot-lab.info"
     data = {
         "duration": 20,

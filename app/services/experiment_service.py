@@ -411,9 +411,14 @@ class ExperimentService:
         nodes_properties: dict[str, dict[str, str]],
     ) -> None:
         """Images chosen offered by the sites of their nodes: the offers of
-        these sites only are read, none without image choice. ValueError
-        when a site manager can't tell its offers."""
-        from app.services.site_images_service import UnknownSiteError
+        these sites only are read, none without image choice. A site whose
+        offers are unknown (site manager unreadable, none read before) is
+        left out of the offers: check_image_offers accepts there the images
+        of the users only."""
+        from app.services.site_images_service import (
+            SiteImagesUnavailable,
+            UnknownSiteError,
+        )
 
         sites = sorted(exp.get_image_sites(nodes_properties))
         if not sites:
@@ -423,10 +428,11 @@ class ExperimentService:
         )
         offers: dict[str, dict[str, ArchiImages]] = {}
         for site, result in zip(sites, results, strict=True):
-            if isinstance(result, (SiteManagerError, UnknownSiteError)):
-                raise ValueError(
-                    f"Images offered on {site} unknown, image choice refused: {result}"
-                ) from result
+            if isinstance(result, UnknownSiteError):
+                logger.error("Images of %s: no site manager configured", site)
+                continue
+            if isinstance(result, SiteImagesUnavailable):
+                continue
             if isinstance(result, BaseException):
                 raise result
             offers[site] = result
@@ -743,6 +749,11 @@ class ExperimentService:
 
         exp_dir = self._exp_dir(user_login, exp_id)
         exp = _read_experiment(exp_dir, exp_id)
+        if exp.get_image_associations():
+            # the offers of the sites may have changed since the submission
+            await self._check_image_offers(
+                exp, await self._oar.get_nodes_properties_by_na()
+            )
         # Apply scheduled overrides
         if "reservation" in scheduled:
             exp = exp.model_copy(update={"reservation": scheduled["reservation"]})

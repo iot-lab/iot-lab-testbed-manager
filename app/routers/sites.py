@@ -12,9 +12,12 @@ from app.core.errors import error_detail
 from app.core.security import require_scopes
 from app.schemas.site_images import YoctoImages
 from app.schemas.user import User
-from app.services.experiment_service import SiteManagerError
 from app.services.experiments_service import ExperimentsService
-from app.services.site_images_service import SiteImagesService, UnknownSiteError
+from app.services.site_images_service import (
+    SiteImagesService,
+    SiteImagesUnavailable,
+    UnknownSiteError,
+)
 
 router = APIRouter(prefix="/sites", tags=["sites"])
 logger = logging.getLogger(__name__)
@@ -56,7 +59,7 @@ async def get_site_yocto(
         return await service.get_yocto(site)
     except UnknownSiteError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=error_detail(exc))
-    except SiteManagerError as exc:
+    except SiteImagesUnavailable as exc:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, detail=error_detail(exc)
         )

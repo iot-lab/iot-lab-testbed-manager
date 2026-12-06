@@ -4,6 +4,7 @@
 """Images the sites offer per OAR archi, read from their site manager
 (GET /images) and kept a few minutes per site."""
 
+import logging
 import time
 from collections.abc import Callable
 
@@ -13,7 +14,8 @@ from pydantic import TypeAdapter
 from app.clients.rest_client import RestClient
 from app.core.config import Settings
 from app.schemas.site_images import ArchiImages, YoctoImages, yocto_images
-from app.services.experiment_service import SiteManagerError
+
+logger = logging.getLogger(__name__)
 
 # Seconds the offers of a site are kept
 CACHE_TTL = 300.0
@@ -30,8 +32,18 @@ class UnknownSiteError(LookupError):
         super().__init__(f"Unknown site {site!r}")
 
 
+class SiteImagesUnavailable(Exception):
+    """The site manager of a site can't tell its offers and none was read
+    before. The message names the site only (the cause is logged)."""
+
+    def __init__(self, site: str) -> None:
+        super().__init__(f"images of site {site} unavailable")
+        self.site = site
+
+
 class SiteImagesService:
-    """Offers of the sites, cached per site (successful reads only)"""
+    """Offers of the sites, cached per site; the last good read of a site
+    is kept and served while its site manager can't be read"""
 
     def __init__(
         self,
@@ -42,24 +54,40 @@ class SiteImagesService:
         self._settings = settings
         self._ttl = ttl
         self._clock = clock
-        self._cache: dict[str, tuple[float, dict[str, ArchiImages]]] = {}
+        # site: (time of the last read attempt, time of the last good read,
+        # offers of that read)
+        self._cache: dict[str, tuple[float, float, dict[str, ArchiImages]]] = {}
 
     async def get(self, site: str) -> dict[str, ArchiImages]:
         """Offers of a site per OAR archi; UnknownSiteError without site
-        manager, SiteManagerError when its site manager can't be read"""
+        manager. When its site manager can't be read: the last good read
+        (stale, logged), else SiteImagesUnavailable."""
         url = self._settings.site_manager_map.get(site, "")
         if not url:
             raise UnknownSiteError(site)
         cached = self._cache.get(site)
         now = self._clock()
         if cached is not None and now - cached[0] < self._ttl:
-            return cached[1]
+            return cached[2]
         try:
             raw = await RestClient(url, timeout=IMAGES_TIMEOUT).get("images")
             offers = _OFFERS.validate_json(raw)
         except Exception as exc:  # HTTP, JSON or validation error
-            raise SiteManagerError(site, url, exc) from exc
-        self._cache[site] = (now, offers)
+            cause = str(exc) or type(exc).__name__
+            if cached is None:
+                logger.error("Images of %s unavailable (%s): %s", site, url, cause)
+                raise SiteImagesUnavailable(site) from exc
+            # served stale until the next refresh, a TTL later
+            logger.warning(
+                "Images of %s unreadable (%s): %s; offers of %.0f s ago kept",
+                site,
+                url,
+                cause,
+                now - cached[1],
+            )
+            self._cache[site] = (now, cached[1], cached[2])
+            return cached[2]
+        self._cache[site] = (now, now, offers)
         return offers
 
     async def get_yocto(self, site: str) -> dict[str, YoctoImages]:
