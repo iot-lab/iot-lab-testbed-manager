@@ -36,7 +36,7 @@ Key settings:
 | `RADIO_PATH` | Directory of the radio measures | `radio` under `EXPERIMENTS_HOME_PATH` |
 | `RADIO_UPLOAD_USER` | Account uploading the radio measures, besides the admins | `""` |
 | `SITEMANAGER_URLS` | Comma-separated `site:url` pairs for per-site managers | `""` |
-| `MAX_IMAGES_PER_SITE` | Different images chosen for the open Linux nodes of an experiment per site, at most | `4` |
+| `MAX_IMAGES_PER_SITE` | Different images chosen for the open Linux nodes of an experiment per site, at most (1 or more; must match `MAX_IMAGES` of the site managers) | `4` |
 
 See `.env.example` for the full list.
 
@@ -152,7 +152,8 @@ users are accepted as before, `yocto:<distro>` and `oci` refused.
 Images are chosen per group of nodes (the lists of the portal and of the
 CLI), the groups choosing the same image share one root: an experiment
 chooses at most `MAX_IMAGES_PER_SITE` (4) different images per site, the
-default image not counted.
+default image not counted. It must match `MAX_IMAGES` of the site managers
+(iot-lab-site-manager), which keep that many images per experiment.
 
 ### Radio links
 

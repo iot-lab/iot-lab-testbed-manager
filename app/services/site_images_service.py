@@ -19,6 +19,9 @@ logger = logging.getLogger(__name__)
 
 # Seconds the offers of a site are kept
 CACHE_TTL = 300.0
+# Seconds a site never read is answered unavailable after a failed read,
+# without reading it again (submissions don't wait for it each time)
+FAILURE_TTL = 30.0
 # A read answered at once by the site manager (no node command)
 IMAGES_TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 
@@ -50,10 +53,14 @@ class SiteImagesService:
         settings: Settings,
         ttl: float = CACHE_TTL,
         clock: Callable[[], float] = time.monotonic,
+        failure_ttl: float = FAILURE_TTL,
     ) -> None:
         self._settings = settings
         self._ttl = ttl
+        self._failure_ttl = failure_ttl
         self._clock = clock
+        # site never read: time of its last failed read
+        self._failures: dict[str, float] = {}
         # site: (time of the last read attempt, time of the last good read,
         # offers of that read)
         self._cache: dict[str, tuple[float, float, dict[str, ArchiImages]]] = {}
@@ -61,7 +68,8 @@ class SiteImagesService:
     async def get(self, site: str) -> dict[str, ArchiImages]:
         """Offers of a site per OAR archi; UnknownSiteError without site
         manager. When its site manager can't be read: the last good read
-        (stale, logged), else SiteImagesUnavailable."""
+        (stale, logged), else SiteImagesUnavailable, also raised without a
+        read for FAILURE_TTL seconds after the failure."""
         url = self._settings.site_manager_map.get(site, "")
         if not url:
             raise UnknownSiteError(site)
@@ -69,6 +77,9 @@ class SiteImagesService:
         now = self._clock()
         if cached is not None and now - cached[0] < self._ttl:
             return cached[2]
+        failed = self._failures.get(site)
+        if cached is None and failed is not None and now - failed < self._failure_ttl:
+            raise SiteImagesUnavailable(site)
         try:
             raw = await RestClient(url, timeout=IMAGES_TIMEOUT).get("images")
             offers = _OFFERS.validate_json(raw)
@@ -76,6 +87,7 @@ class SiteImagesService:
             cause = str(exc) or type(exc).__name__
             if cached is None:
                 logger.error("Images of %s unavailable (%s): %s", site, url, cause)
+                self._failures[site] = now
                 raise SiteImagesUnavailable(site) from exc
             # served stale until the next refresh, a TTL later
             logger.warning(
@@ -88,6 +100,7 @@ class SiteImagesService:
             self._cache[site] = (now, cached[1], cached[2])
             return cached[2]
         self._cache[site] = (now, now, offers)
+        self._failures.pop(site, None)
         return offers
 
     async def get_yocto(self, site: str) -> dict[str, YoctoImages]:

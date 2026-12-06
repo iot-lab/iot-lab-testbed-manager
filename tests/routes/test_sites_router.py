@@ -123,16 +123,24 @@ class TestSiteYocto:
             r = images_client.get("/sites/grenoble/yocto")
         assert r.status_code == 503
 
-    def test_site_images_error_not_cached(self, images_client):
+    def test_site_images_error_cached_briefly(self, images_client, clock):
+        """A failed read answered for 30 s without reading the site again"""
         with respx.mock:
-            respx.get(f"{_SITE_MANAGER}/images").mock(
+            route = respx.get(f"{_SITE_MANAGER}/images").mock(
                 side_effect=[
                     httpx.Response(500, text="boom"),
                     httpx.Response(200, json={}),
                 ]
             )
             assert images_client.get("/sites/grenoble/yocto").status_code == 503
+            clock.now += 29
+            again = images_client.get("/sites/grenoble/yocto")
+            assert route.call_count == 1
+            clock.now += 2
             r = images_client.get("/sites/grenoble/yocto")
+        assert again.status_code == 503
+        assert again.json()["message"] == "images of site grenoble unavailable"
+        assert route.call_count == 2
         assert r.status_code == 200
         assert r.json() == {}
 

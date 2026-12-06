@@ -417,14 +417,15 @@ class _ExperimentBase(BaseModel):
                 if site not in offers:
                     if image.startswith(YOCTO_PREFIX) or image == OCI:
                         raise ValueError(
-                            f"{node}: image {image} refused, images of site "
-                            f"{site} unavailable"
+                            f"{self._node_label(node)}: image {image} refused, "
+                            f"images of site {site} unavailable"
                         )
                     continue
                 site_offers = offers[site]
                 if not image_offered(site_offers, archi, image):
                     raise ValueError(
-                        f"{node}: image {image} not offered on {site} for "
+                        f"{self._node_label(node)}: image {image} not offered "
+                        f"on {site} for "
                         f"{archi} nodes (offered: "
                         f"{offered_images(site_offers.get(archi))})"
                     )
@@ -504,6 +505,10 @@ class _ExperimentBase(BaseModel):
     ) -> dict[str, str]:
         """Map each experiment node/alias to its site."""
         raise NotImplementedError
+
+    def _node_label(self, node: str) -> str:
+        """Node or alias as named in a refusal"""
+        return node
 
 
 class PhysicalNodesExperiment(_ExperimentBase):
@@ -685,6 +690,10 @@ class AliasNodesExperiment(_ExperimentBase):
             for node in (self.nodes or [])
             if node.properties
         }
+
+    def _node_label(self, node: str) -> str:
+        """An alias is a group of nodes (its number)"""
+        return f"group {node}"
 
 
 AnyExperiment = Annotated[

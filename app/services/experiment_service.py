@@ -28,7 +28,13 @@ from app.schemas.experiment import (
     SiteAssociations,
     WsToken,
 )
-from app.schemas.site_images import ArchiImages
+from app.schemas.site_images import (
+    DEFAULT_IMAGE,
+    OCI,
+    OCI_PREFIX,
+    YOCTO_PREFIX,
+    ArchiImages,
+)
 from app.utils.nodes import nodes_by_site
 
 if TYPE_CHECKING:
@@ -137,6 +143,27 @@ def _mime_type(name: str) -> str:
 # ─── site-dispatch helpers ───────────────────────────────────────────────────
 
 
+def _site_image_name(imagename: str | None) -> str | None:
+    """Image sent to a site manager: an image of the user as its bare
+    reference, read by the site managers before and after the image choice;
+    oci:<reference> kept when the bare form would read as another choice
+    (oci, default, yocto:..., oci:...).
+
+    >>> _site_image_name("oci:docker.io/a/b:1")
+    'docker.io/a/b:1'
+    >>> _site_image_name("oci:oci")
+    'oci:oci'
+    """
+    if imagename is None or not imagename.startswith(OCI_PREFIX):
+        return imagename
+    reference = imagename.removeprefix(OCI_PREFIX)
+    if reference in (OCI, DEFAULT_IMAGE) or reference.startswith(
+        (YOCTO_PREFIX, OCI_PREFIX)
+    ):
+        return imagename
+    return reference
+
+
 def _create_experiment_sites(
     exp: PhysicalNodesExperiment,
     owner: str,
@@ -176,8 +203,12 @@ def _create_experiment_sites(
         for ia in exp.get_image_associations():
             intersect = {n for n in (ia.nodes or []) if n in nodes_set}
             if intersect:
+                # model_construct: the validation would add oci: again
                 exp_site.imageassociations.append(
-                    ImageAssociation(imagename=ia.imagename, nodes=sorted(intersect))
+                    ImageAssociation.model_construct(
+                        imagename=_site_image_name(ia.imagename),
+                        nodes=sorted(intersect),
+                    )
                 )
 
         if exp.siteassociations and exp.siteassociations.script:

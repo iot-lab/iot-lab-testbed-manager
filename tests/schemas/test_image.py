@@ -164,7 +164,8 @@ class TestSiteImageAssociations:
         }
         sites = _create_experiment_sites(exp, "jdoe", nodes_by_na)
         [saclay] = sites["saclay"].imageassociations
-        assert saclay.imagename == OCI_IMAGE
+        # the bare reference, read by the site managers before oci:
+        assert saclay.imagename == IMAGE
         assert saclay.nodes == [ORIN]
         assert sites["grenoble"].imageassociations[0].nodes == [M3]
 
@@ -196,7 +197,7 @@ def test_submit_portal_imageassociations_reach_sites() -> None:
     exp = PhysicalNodesExperiment.model_validate(data)
     sites = _create_experiment_sites(exp, "jdoe", {a8: {"site": "grenoble"}})
     [assoc] = sites["grenoble"].imageassociations
-    assert assoc.imagename == "oci:docker.io/a/b:1"
+    assert assoc.imagename == "docker.io/a/b:1"
 
 
 def test_portal_imageassociations_merged_with_associations() -> None:
@@ -334,7 +335,7 @@ def test_check_image_offers_alias() -> None:
         ),
     )
     assert exp.get_image_sites({}) == {"grenoble"}
-    with pytest.raises(ValueError, match="1: image oci not offered on grenoble"):
+    with pytest.raises(ValueError, match="^group 1: image oci not offered on grenoble"):
         exp.check_image_offers({}, OFFERS)
 
 

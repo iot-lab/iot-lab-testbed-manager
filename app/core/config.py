@@ -3,6 +3,7 @@
 
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -106,8 +107,9 @@ class Settings(BaseSettings):
     # Nodes streaming their measures in one experiment, at most
     streaming_max_nodes: int = 50
     # Different images (yocto:<distro>, oci, oci:<reference>) chosen for the
-    # open Linux nodes of an experiment on a site, at most
-    max_images_per_site: int = 4
+    # open Linux nodes of an experiment on a site, at most: the same value as
+    # MAX_IMAGES of the site managers
+    max_images_per_site: int = Field(default=4, ge=1)
 
     # Radio links between the nodes, measured by the campaigns of
     # iot-lab-radio. Directory of the measures; empty: "radio" under

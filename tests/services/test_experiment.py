@@ -363,6 +363,39 @@ class TestCreateExperimentSites:
         sites = _create_experiment_sites(exp, "alice", self._nodes_by_na())
         assert sites == {}
 
+    @pytest.mark.parametrize(
+        ("image", "sent"),
+        [
+            ("docker.io/a/b:1", "docker.io/a/b:1"),
+            ("oci:docker.io/a/b:1", "docker.io/a/b:1"),
+            ("oci:alice/img", "alice/img"),
+            ("oci:oci", "oci:oci"),
+            ("oci:default", "oci:default"),
+            ("oci:yocto:5000/a", "oci:yocto:5000/a"),
+            ("oci:oci:5000/a", "oci:oci:5000/a"),
+            ("oci", "oci"),
+            ("yocto:dunfell", "yocto:dunfell"),
+            ("default", "default"),
+        ],
+    )
+    def test_image_sent_to_the_site(self, image, sent):
+        """Images of the users as bare references (site managers before
+        the image choice), oci:<reference> when ambiguous"""
+        from app.schemas.experiment import Associations, ImageAssociation
+
+        node = "a8-1.paris.iot-lab.info"
+        exp = PhysicalNodesExperiment(
+            name="t",
+            duration=60,
+            nodes=[node],
+            associations=Associations(
+                image=[ImageAssociation(imagename=image, nodes=[node])]
+            ),
+        )
+        sites = _create_experiment_sites(exp, "alice", self._nodes_by_na())
+        data = json.loads(sites["paris"].model_dump_json())
+        assert data["imageassociations"] == [{"imagename": sent, "nodes": [node]}]
+
     def test_profile_with_inline_profile_data(self):
         exp = PhysicalNodesExperiment(
             name="t",
