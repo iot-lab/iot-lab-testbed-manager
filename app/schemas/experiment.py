@@ -3,13 +3,23 @@
 
 import re
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.common import FILE_NAME_PATTERN, NAME_PATTERN, NodeRef
 from app.schemas.node import AliasNodes
 from app.schemas.profile import Profile
+from app.schemas.site_images import (
+    DEFAULT_IMAGE,
+    OCI,
+    OCI_PREFIX,
+    YOCTO_PREFIX,
+    ArchiImages,
+    archi_base,
+    image_offered,
+    offered_images,
+)
 from app.schemas.streaming import StreamingDestinationAccess
 
 
@@ -48,20 +58,69 @@ IMAGE_NAME_PATTERN = (
     r"(?:@sha256:[0-9a-f]{64})?$"
 )
 IMAGE_NAME_MAX_LENGTH = 255
+# Yocto distro of image=yocto:<distro>
+DISTRO_PATTERN = r"^[a-z][a-z0-9]*$"
+# Characters of an invalid image shown in a refusal
+_IMAGE_SHOWN = 100
+
+
+def normalize_image(value: str) -> str:
+    """Image of open Linux nodes (image=): yocto:<distro>, oci (the OCI image
+    of the site) or oci:<reference> (an image of the user); a bare reference
+    is read as oci:<reference> (deprecated, CLI 3.4.0 and portal 1.5).
+    "default" (the default image of the node) is kept as the site managers
+    read it. ValueError on another value.
+
+    >>> normalize_image("docker.io/a/b:1")
+    'oci:docker.io/a/b:1'
+    """
+    if value in (DEFAULT_IMAGE, OCI):
+        return value
+    if value.startswith(YOCTO_PREFIX):
+        if re.match(DISTRO_PATTERN, value[len(YOCTO_PREFIX) :]):
+            return value
+    else:
+        reference = value.removeprefix(OCI_PREFIX)
+        if len(reference) <= IMAGE_NAME_MAX_LENGTH and re.match(
+            IMAGE_NAME_PATTERN, reference
+        ):
+            return f"{OCI_PREFIX}{reference}"
+    raise ValueError(
+        f"Invalid image {value[:_IMAGE_SHOWN]!r}, "
+        "expected yocto:<distro>, oci or oci:<reference>"
+    )
 
 
 class ImageAssociation(BaseModel):
-    """Nodes booting an open Linux image of the user"""
+    """Nodes booting an open Linux image: a Yocto distro, the OCI image of
+    the site or an image of the user (normalize_image)"""
 
     imagename: str | None = None
     nodes: list[NodeRef] | None = None
 
+    @field_validator("imagename")
+    @classmethod
+    def _normalize(cls, value: str | None) -> str | None:
+        """Normalized image; an invalid one is kept as sent, refused by
+        check_image_name with its reason at submission (an experiment
+        stored before stays readable)"""
+        if value is None:
+            return None
+        try:
+            return normalize_image(value)
+        except ValueError:
+            return value
+
     def check_image_name(self) -> bool:
-        return bool(
-            self.imagename
-            and len(self.imagename) <= IMAGE_NAME_MAX_LENGTH
-            and re.match(IMAGE_NAME_PATTERN, self.imagename)
-        )
+        try:
+            normalize_image(self.imagename or "")
+        except ValueError:
+            return False
+        return True
+
+    def is_choice(self) -> bool:
+        """Whether the nodes boot another image than their default"""
+        return bool(self.imagename) and self.imagename != DEFAULT_IMAGE
 
 
 class Associations(BaseModel):
@@ -179,6 +238,25 @@ class _ExperimentBase(BaseModel):
     associations: Associations | None = None
     profiles: dict[str, Profile] | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _portal_image_associations(cls, data: Any) -> Any:
+        """Top-level imageassociations of portal 1.5 (deprecated), merged
+        into associations.image as the CLI sends them"""
+        if not isinstance(data, dict) or "imageassociations" not in data:
+            return data
+        data = dict(data)
+        portal = data.pop("imageassociations") or []
+        if not portal:
+            return data
+        associations = data.get("associations") or {}
+        if isinstance(associations, Associations):
+            associations = associations.model_dump(exclude_none=True)
+        associations = dict(associations)
+        associations["image"] = [*(associations.get("image") or []), *portal]
+        data["associations"] = associations
+        return data
+
     def get_image_associations(self) -> list[ImageAssociation]:
         if not self.associations or not self.associations.image:
             return []
@@ -264,18 +342,59 @@ class _ExperimentBase(BaseModel):
                     )
 
     def check_image_associations(self, exp_nodes: set[str]) -> None:
-        """Valid image references, on nodes of the experiment, one image per
-        node. Which nodes can boot an image is decided by their site."""
+        """Valid images, on nodes of the experiment, one image per node.
+        Which nodes can boot an image is checked against the offers of their
+        site (check_image_offers)."""
         img_nodes: set[str] = set()
         for ia in self.get_image_associations():
-            if not ia.check_image_name():
-                raise ValueError(f"Invalid image name: {ia.imagename!r}")
+            if ia.imagename is None:
+                raise ValueError(
+                    "Invalid image None, expected yocto:<distro>, oci or "
+                    "oci:<reference>"
+                )
+            normalize_image(ia.imagename)
             for node in ia.nodes or []:
                 if node not in exp_nodes:
                     raise ValueError(f"{node} is not present in experiment nodes part")
                 if node in img_nodes:
                     raise ValueError(f"{node} is associated with several images")
                 img_nodes.add(node)
+
+    def get_image_sites(self, nodes_properties: dict[str, dict[str, str]]) -> set[str]:
+        """Sites of the nodes choosing another image than their default"""
+        site_by_node = self._site_by_node(nodes_properties)
+        return {
+            site_by_node[node]
+            for ia in self.get_image_associations()
+            if ia.is_choice()
+            for node in ia.nodes or []
+            if node in site_by_node
+        }
+
+    def check_image_offers(
+        self,
+        nodes_properties: dict[str, dict[str, str]],
+        offers: dict[str, dict[str, ArchiImages]],
+    ) -> None:
+        """Images chosen offered by the site of each node for its archi
+        (offers: per site, the answer of its site manager); after
+        check_experiment"""
+        archi_by_node = self._archi_by_node(nodes_properties)
+        site_by_node = self._site_by_node(nodes_properties)
+        for ia in self.get_image_associations():
+            if not ia.is_choice():
+                continue
+            image = ia.imagename or ""
+            for node in ia.nodes or []:
+                site = site_by_node.get(node, "")
+                archi = archi_base(archi_by_node.get(node, ""))
+                site_offers = offers.get(site, {})
+                if not image_offered(site_offers, archi, image):
+                    raise ValueError(
+                        f"{node}: image {image} not offered on {site} for "
+                        f"{archi} nodes (offered: "
+                        f"{offered_images(site_offers.get(archi))})"
+                    )
 
     def check_profile_associations(
         self,
@@ -347,6 +466,12 @@ class _ExperimentBase(BaseModel):
     def get_sites(self, nodes_properties: dict[str, dict[str, str]]) -> set[str]:
         raise NotImplementedError
 
+    def _site_by_node(
+        self, nodes_properties: dict[str, dict[str, str]]
+    ) -> dict[str, str]:
+        """Map each experiment node/alias to its site."""
+        raise NotImplementedError
+
 
 class PhysicalNodesExperiment(_ExperimentBase):
     type: Literal["physical"] = "physical"
@@ -378,6 +503,15 @@ class PhysicalNodesExperiment(_ExperimentBase):
     def get_sites(self, nodes_properties: dict[str, dict[str, str]]) -> set[str]:
         return {
             nodes_properties[n]["site"]
+            for n in (self.nodes or [])
+            if n in nodes_properties
+        }
+
+    def _site_by_node(
+        self, nodes_properties: dict[str, dict[str, str]]
+    ) -> dict[str, str]:
+        return {
+            n: nodes_properties[n].get("site", "")
             for n in (self.nodes or [])
             if n in nodes_properties
         }
@@ -508,6 +642,15 @@ class AliasNodesExperiment(_ExperimentBase):
             node.properties.site
             for node in (self.nodes or [])
             if node.properties and node.properties.site
+        }
+
+    def _site_by_node(
+        self, nodes_properties: dict[str, dict[str, str]]
+    ) -> dict[str, str]:
+        return {
+            (node.alias or ""): node.properties.site or ""
+            for node in (self.nodes or [])
+            if node.properties
         }
 
 

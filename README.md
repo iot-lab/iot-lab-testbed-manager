@@ -127,12 +127,25 @@ All routes are mounted under `API_PREFIX` (default `/api`).
 | `/groups` | Group management | Admin |
 | `/statistics` | Cached testbed statistics; `/statistics/summary`: weekly usage summary of the statistics page of the web portal | Admin |
 | `/sites` | Site and node inventory (public) | — |
+| `/sites/{site}/yocto` | Yocto images offered on a site per OAR archi, `{"a8": {"distros": ["dunfell", "walnascar"], "default": "walnascar"}}`, read from its site manager (`GET /images`, kept 5 minutes); 404 unknown site, 503 site manager unreachable | User (`read`) |
 | `/drawgantt` | Gantt chart data for the scheduler (public) | — |
 | `/radio`, `/sites/{site}/radio` | Radio links between the nodes, and the measures they come from | - (read), campaign account or Admin (upload), Admin (changes) |
 | `/oar` | OAR prologue/epilogue callbacks | — |
 | `/health` | Liveness check | — |
 
 Authentication is HTTP Basic, verified against LDAP. Admin endpoints additionally require the user to be a member of the `admin` LDAP group.
+
+### Images of the open Linux nodes
+
+An experiment chooses the image of its open Linux nodes in
+`associations.image` (`imagename`, `nodes`): `yocto:<distro>`, `oci` (the
+OCI image of the site) or `oci:<reference>` (an image of the user); a bare
+reference is read as `oci:<reference>`, and the top-level
+`imageassociations` of portal 1.5 is merged in (both deprecated). Without
+choice the nodes boot their default image. At submission the choices are
+checked against the images the site of each node offers for its archi
+(site manager `GET /images`): a choice not offered, or a site manager that
+can't tell, refuses the submission (400).
 
 ### Radio links
 

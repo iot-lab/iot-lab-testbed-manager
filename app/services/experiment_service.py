@@ -11,6 +11,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from app.clients.oar_client import OarClient
 from app.clients.rest_client import SITE_MANAGER_TIMEOUT, RestClient
@@ -27,7 +28,11 @@ from app.schemas.experiment import (
     SiteAssociations,
     WsToken,
 )
+from app.schemas.site_images import ArchiImages
 from app.utils.nodes import nodes_by_site
+
+if TYPE_CHECKING:
+    from app.services.site_images_service import SiteImagesService
 
 logger = logging.getLogger(__name__)
 
@@ -382,14 +387,50 @@ def _script_sites(sites: list[str], exp_nodes: set[str]) -> set[str]:
 
 
 class ExperimentService:
-    def __init__(self, oar_client: OarClient, settings: Settings):
+    def __init__(
+        self,
+        oar_client: OarClient,
+        settings: Settings,
+        site_images: "SiteImagesService | None" = None,
+    ):
+        """site_images: the offers of the sites, shared by the requests to
+        keep its cache (one of its own without)"""
         self._oar = oar_client
         self._settings = settings
         from app.services.firmware_service import FirmwareService
         from app.services.profiles_service import ProfilesService
+        from app.services.site_images_service import SiteImagesService
 
         self._firmwares = FirmwareService(settings)
         self._profiles = ProfilesService(settings)
+        self._site_images = site_images or SiteImagesService(settings)
+
+    async def _check_image_offers(
+        self,
+        exp: PhysicalNodesExperiment | AliasNodesExperiment,
+        nodes_properties: dict[str, dict[str, str]],
+    ) -> None:
+        """Images chosen offered by the sites of their nodes: the offers of
+        these sites only are read, none without image choice. ValueError
+        when a site manager can't tell its offers."""
+        from app.services.site_images_service import UnknownSiteError
+
+        sites = sorted(exp.get_image_sites(nodes_properties))
+        if not sites:
+            return
+        results = await asyncio.gather(
+            *(self._site_images.get(site) for site in sites), return_exceptions=True
+        )
+        offers: dict[str, dict[str, ArchiImages]] = {}
+        for site, result in zip(sites, results, strict=True):
+            if isinstance(result, (SiteManagerError, UnknownSiteError)):
+                raise ValueError(
+                    f"Images offered on {site} unknown, image choice refused: {result}"
+                ) from result
+            if isinstance(result, BaseException):
+                raise result
+            offers[site] = result
+        exp.check_image_offers(nodes_properties, offers)
 
     def _site_map(self) -> dict[str, str]:
         return self._settings.site_manager_map
@@ -652,6 +693,7 @@ class ExperimentService:
         nodes_properties = await self._oar.get_nodes_properties_by_na()
         exp_profiles = self._resolve_exp_profiles(exp, user_login)
         exp.check_experiment(nodes_properties, exp_firmwares, exp_profiles)
+        await self._check_image_offers(exp, nodes_properties)
         for profile in (exp.profiles or {}).values():
             self._profiles.check_destinations(profile, user_login)
         streaming_nodes = exp.get_streaming_nodes_count()

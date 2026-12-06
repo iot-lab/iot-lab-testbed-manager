@@ -1428,3 +1428,85 @@ class TestActionLogging:
         with caplog.at_level(logging.INFO, logger="app.services.experiment_service"):
             await svc.stop_experiment(42, "admin", admin=True)
         assert "Stop requested for experiment 42 of alice by admin" in caplog.text
+
+
+_A8 = "a8-1.grenoble.iot-lab.info"
+_GRENOBLE_IMAGES = (
+    '{"a8": {"default": "yocto:walnascar", "yocto": ["walnascar", "dunfell"],'
+    ' "oci": false}}'
+)
+
+
+class TestSubmitImages:
+    """Images chosen at submission against the offers of the sites"""
+
+    @staticmethod
+    def _exp(image: str | None) -> bytes:
+        from app.schemas.experiment import Associations, ImageAssociation
+
+        exp = PhysicalNodesExperiment(name="e", duration=20, nodes=[_A8])
+        if image is not None:
+            exp.associations = Associations(
+                image=[ImageAssociation(imagename=image, nodes=[_A8])]
+            )
+        return exp.model_dump_json().encode()
+
+    @pytest.fixture
+    def a8_oar(self, oar):
+        oar.get_nodes_properties_by_na.return_value = {
+            _A8: {"site": "grenoble", "archi": "a8:at86rf231"}
+        }
+        oar.check_job_resources_state.return_value = None
+        oar.submit_job.return_value = {"id": 99}
+        return oar
+
+    async def test_submit_without_image_does_not_read_offers(self, svc, a8_oar):
+        with respx.mock(assert_all_called=False) as mock:
+            route = mock.get("http://grenoble.iot-lab.info/images")
+            assert await svc.submit_experiment(self._exp(None), {}, {}, "a") == {
+                "id": 99
+            }
+            assert not route.called
+
+    async def test_submit_offered_image(self, svc, a8_oar):
+        with respx.mock:
+            route = respx.get("http://grenoble.iot-lab.info/images").mock(
+                return_value=httpx.Response(200, text=_GRENOBLE_IMAGES)
+            )
+            await svc.submit_experiment(self._exp("yocto:dunfell"), {}, {}, "a")
+            # second submission served from the cache
+            await svc.submit_experiment(self._exp("yocto:walnascar"), {}, {}, "a")
+        assert route.call_count == 1
+        saved = json.loads(
+            (
+                Path(svc._settings.experiments_home_path) / "a" / "99" / "99.json"
+            ).read_text()
+        )
+        assert saved["associations"]["image"][0]["imagename"] == "yocto:walnascar"
+
+    async def test_submit_image_not_offered(self, svc, a8_oar):
+        with respx.mock:
+            respx.get("http://grenoble.iot-lab.info/images").mock(
+                return_value=httpx.Response(200, text=_GRENOBLE_IMAGES)
+            )
+            with pytest.raises(ValueError, match="image oci not offered on grenoble"):
+                await svc.submit_experiment(self._exp("oci"), {}, {}, "a")
+        a8_oar.submit_job.assert_not_called()
+
+    async def test_submit_site_manager_unreachable(self, svc, a8_oar):
+        with respx.mock:
+            respx.get("http://grenoble.iot-lab.info/images").mock(
+                side_effect=httpx.ConnectError("refused")
+            )
+            with pytest.raises(ValueError, match="Images offered on grenoble unknown"):
+                await svc.submit_experiment(self._exp("yocto:dunfell"), {}, {}, "a")
+        a8_oar.submit_job.assert_not_called()
+
+    async def test_submit_site_without_site_manager(self, svc, oar, svc_settings):
+        svc_settings.site_manager_map = {}
+        oar.get_nodes_properties_by_na.return_value = {
+            _A8: {"site": "grenoble", "archi": "a8:at86rf231"}
+        }
+        with pytest.raises(ValueError, match="Unknown site 'grenoble'"):
+            await svc.submit_experiment(self._exp("oci"), {}, {}, "a")
+        oar.submit_job.assert_not_called()

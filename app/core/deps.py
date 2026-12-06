@@ -15,6 +15,7 @@ from app.services.firmware_service import FirmwareService
 from app.services.nodes_service import NodesService
 from app.services.profiles_service import ProfilesService
 from app.services.radio_service import RadioService
+from app.services.site_images_service import SiteImagesService
 from app.services.statistics_service import StatisticsService
 from app.services.tokens_service import TokensService
 from app.services.users_service import UsersService
@@ -34,11 +35,26 @@ def get_experiments_service(
     return ExperimentsService(oar_client)
 
 
+_site_images_services: dict[str, SiteImagesService] = {}
+
+
+def get_site_images_service(
+    settings: Settings = Depends(get_settings),
+) -> SiteImagesService:
+    """One instance per site managers map in a process: it keeps the offers
+    of the sites between requests"""
+    key = settings.sitemanager_urls
+    if key not in _site_images_services:
+        _site_images_services[key] = SiteImagesService(settings)
+    return _site_images_services[key]
+
+
 def get_experiment_service(
     oar_client: OarClient = Depends(get_oar_client),
     settings: Settings = Depends(get_settings),
+    site_images: SiteImagesService = Depends(get_site_images_service),
 ) -> ExperimentService:
-    return ExperimentService(oar_client, settings)
+    return ExperimentService(oar_client, settings, site_images)
 
 
 def get_firmware_service(
