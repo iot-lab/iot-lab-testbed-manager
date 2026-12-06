@@ -358,3 +358,87 @@ def test_yocto_images() -> None:
         "rpi3": YoctoImages(distros=["dunfell", "walnascar"], default="dunfell"),
         "rpi4": YoctoImages(distros=["walnascar"], default=None),
     }
+
+
+def _a8(i: int, site: str = "grenoble") -> str:
+    return f"a8-{i}.{site}.iot-lab.info"
+
+
+def _type_props(*nodes: str) -> dict[str, dict[str, str]]:
+    props = {}
+    for node in nodes:
+        archi = "rpi3:at86rf233" if node.startswith("node-rpi3") else "a8:at86rf231"
+        if node.startswith("m3"):
+            archi = "m3:at86rf231"
+        props[node] = {"archi": archi, "site": node.split(".")[1]}
+    return props
+
+
+def _typed_exp(nodes: list[str], *images: tuple[str, list[str]]):
+    return PhysicalNodesExperiment(
+        duration=20,
+        nodes=nodes,
+        associations=Associations(
+            image=[ImageAssociation(imagename=i, nodes=n) for i, n in images]
+        ),
+    )
+
+
+_IMAGES = ["yocto:dunfell", "yocto:walnascar", "oci", "oci:jdoe/a:1", "oci:jdoe/b:1"]
+
+
+class TestImagesPerSite:
+    def test_four_images_on_a_site(self) -> None:
+        nodes = [_a8(i) for i in range(1, 6)]
+        exp = _typed_exp(
+            nodes,
+            *((image, [node]) for image, node in zip(_IMAGES[:4], nodes)),
+            ("default", [nodes[4]]),
+        )
+        exp.check_images_per_site(_type_props(*nodes), 4)
+
+    def test_five_images_on_a_site_refused(self) -> None:
+        nodes = [_a8(i) for i in range(1, 6)]
+        exp = _typed_exp(nodes, *((i, [n]) for i, n in zip(_IMAGES, nodes)))
+        with pytest.raises(ValueError) as exc:
+            exp.check_images_per_site(_type_props(*nodes), 4)
+        assert str(exc.value) == (
+            "grenoble: at most 4 different images per experiment, got 5: oci, "
+            "oci:jdoe/a:1, oci:jdoe/b:1, yocto:dunfell, yocto:walnascar"
+        )
+
+    def test_five_images_over_two_sites(self) -> None:
+        nodes = [_a8(1), _a8(2), _a8(3), _a8(1, "saclay"), _a8(2, "saclay")]
+        exp = _typed_exp(nodes, *((i, [n]) for i, n in zip(_IMAGES, nodes)))
+        exp.check_images_per_site(_type_props(*nodes), 4)
+
+    def test_same_image_counted_once(self) -> None:
+        nodes = [_a8(i) for i in range(1, 4)]
+        exp = _typed_exp(nodes, ("oci", nodes[:2]), ("oci", nodes[2:]))
+        exp.check_images_per_site(_type_props(*nodes), 1)
+
+    def test_two_groups_of_a_type_with_different_images(self) -> None:
+        nodes = [_a8(1), _a8(2), _a8(3)]
+        exp = _typed_exp(nodes, ("yocto:dunfell", [_a8(1)]), ("oci", [_a8(2)]))
+        exp.check_images_per_site(_type_props(*nodes), 4)
+
+    def test_alias(self) -> None:
+        exp = AliasNodesExperiment(
+            duration=20,
+            nodes=[
+                AliasNodes(
+                    alias=alias,
+                    nbnodes=1,
+                    properties=AliasProperties(archi="a8:at86rf231", site="grenoble"),
+                )
+                for alias in ("1", "2")
+            ],
+            associations=Associations(
+                image=[
+                    ImageAssociation(imagename="oci", nodes=["1"]),
+                    ImageAssociation(imagename="yocto:dunfell", nodes=["2"]),
+                ]
+            ),
+        )
+        with pytest.raises(ValueError, match="grenoble: at most 1 different images"):
+            exp.check_images_per_site({}, 1)

@@ -105,6 +105,9 @@ class Settings(BaseSettings):
     streaming_secret_key: str = ""
     # Nodes streaming their measures in one experiment, at most
     streaming_max_nodes: int = 50
+    # Different images (yocto:<distro>, oci, oci:<reference>) chosen for the
+    # open Linux nodes of an experiment on a site, at most
+    max_images_per_site: int = 4
 
     # Radio links between the nodes, measured by the campaigns of
     # iot-lab-radio. Directory of the measures; empty: "radio" under

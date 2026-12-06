@@ -372,6 +372,29 @@ class _ExperimentBase(BaseModel):
             if node in site_by_node
         }
 
+    def check_images_per_site(
+        self, nodes_properties: dict[str, dict[str, str]], max_images: int
+    ) -> None:
+        """At most max_images different images chosen per site (the default
+        image not counted): the nodes of a group of nodes share one root
+        with the groups choosing the same image"""
+        site_by_node = self._site_by_node(nodes_properties)
+        images_by_site: dict[str, set[str]] = {}
+        for ia in self.get_image_associations():
+            if not ia.is_choice():
+                continue
+            for node in ia.nodes or []:
+                if node in site_by_node:
+                    images_by_site.setdefault(site_by_node[node], set()).add(
+                        ia.imagename or ""
+                    )
+        for site, images in sorted(images_by_site.items()):
+            if len(images) > max_images:
+                raise ValueError(
+                    f"{site}: at most {max_images} different images per "
+                    f"experiment, got {len(images)}: {', '.join(sorted(images))}"
+                )
+
     def check_image_offers(
         self,
         nodes_properties: dict[str, dict[str, str]],

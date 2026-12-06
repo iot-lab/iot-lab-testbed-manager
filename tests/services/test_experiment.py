@@ -397,6 +397,7 @@ def svc_settings(tmp_path):
     s.experiments_profiles_path = "profiles"
     s.streaming_destinations_file = ".streaming-destinations.json"
     s.streaming_max_nodes = 2
+    s.max_images_per_site = 1
     return s
 
 
@@ -1572,3 +1573,29 @@ class TestSubmitImages:
                 return_value=httpx.Response(200, text=_GRENOBLE_IMAGES)
             )
             assert await svc.reload_experiment(42, "alice", {}) == {"id": 99}
+
+    async def test_submit_images_per_site(self, svc, oar):
+        from app.schemas.experiment import Associations, ImageAssociation
+
+        a8_2 = "a8-2.grenoble.iot-lab.info"
+        oar.get_nodes_properties_by_na.return_value = {
+            n: {"site": "grenoble", "archi": "a8:at86rf231"} for n in (_A8, a8_2)
+        }
+        # at most 1 image per site (svc_settings)
+        exp = PhysicalNodesExperiment(
+            name="e",
+            duration=20,
+            nodes=[_A8, a8_2],
+            associations=Associations(
+                image=[
+                    ImageAssociation(imagename="oci", nodes=[_A8]),
+                    ImageAssociation(imagename="yocto:dunfell", nodes=[a8_2]),
+                ]
+            ),
+        )
+        with respx.mock(assert_all_called=False) as mock:
+            route = mock.get("http://grenoble.iot-lab.info/images")
+            with pytest.raises(ValueError, match="at most 1 different images"):
+                await svc.submit_experiment(exp.model_dump_json().encode(), {}, {}, "a")
+            assert not route.called
+        oar.submit_job.assert_not_called()

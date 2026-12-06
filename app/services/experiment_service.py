@@ -410,8 +410,9 @@ class ExperimentService:
         exp: PhysicalNodesExperiment | AliasNodesExperiment,
         nodes_properties: dict[str, dict[str, str]],
     ) -> None:
-        """Images chosen offered by the sites of their nodes: the offers of
-        these sites only are read, none without image choice. A site whose
+        """At most max_images_per_site images per site, offered by the
+        site: the offers
+        of the sites of the choices only are read, none without choice. A site whose
         offers are unknown (site manager unreadable, none read before) is
         left out of the offers: check_image_offers accepts there the images
         of the users only."""
@@ -420,6 +421,7 @@ class ExperimentService:
             UnknownSiteError,
         )
 
+        exp.check_images_per_site(nodes_properties, self._settings.max_images_per_site)
         sites = sorted(exp.get_image_sites(nodes_properties))
         if not sites:
             return
