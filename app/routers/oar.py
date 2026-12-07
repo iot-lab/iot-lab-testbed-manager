@@ -102,13 +102,9 @@ async def oar_prologue(
                     owner,
                     state.value,
                 )
-                background.add_task(
-                    _delete_later,
-                    service,
-                    exp_id,
-                    owner,
-                    f"owner {state.value} at the start",
-                )
+                reason = f"owner {state.value} at the start"
+                service.refuse_start(exp_id, owner, reason)
+                background.add_task(_delete_later, service, exp_id, owner, reason)
                 return
             await service.start_experiment(exp_id)
     except Exception as exc:

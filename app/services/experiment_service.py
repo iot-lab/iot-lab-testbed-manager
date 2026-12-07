@@ -106,6 +106,11 @@ def _delete_wstoken(exp_dir: Path) -> None:
     (exp_dir / "wstoken.json").unlink(missing_ok=True)
 
 
+# Written by the prologue that did not start the experiment (owner
+# inactive): its epilogue has nothing to stop on the sites
+_START_REFUSED = "start_refused"
+
+
 def _read_deployment(exp_dir: Path, exp_id: int) -> dict[str, list[str]]:
     f = exp_dir / f"{exp_id}.log"
     if not f.is_file():
@@ -571,6 +576,16 @@ class ExperimentService:
         job = await self._oar.get_job_details(exp_id)
         return job.user or ""
 
+    def refuse_start(self, exp_id: int, owner: str, reason: str) -> None:
+        """Record that the prologue did not start the experiment, for its
+        epilogue. Not recorded (error logged): the epilogue asks the sites
+        to stop it, as before."""
+        try:
+            exp_dir = self._exp_dir(owner, exp_id)
+            (exp_dir / _START_REFUSED).write_text(reason + "\n")
+        except OSError as exc:
+            logger.error("Start refusal of experiment %d not recorded: %s", exp_id, exc)
+
     async def delete_job(self, exp_id: int, owner: str, reason: str) -> bool:
         """Delete a job as its owner (best effort, errors logged)"""
         return await delete_job(self._oar, exp_id, owner, reason)
@@ -645,6 +660,14 @@ class ExperimentService:
         """Called by OAR epilogue — notifies site managers to clean up."""
         job = await self._oar.get_job_details(exp_id)
         exp_dir = self._exp_dir(job.user, exp_id)
+        if (exp_dir / _START_REFUSED).is_file():
+            logger.info(
+                "Stop experiment %d (%s): never started on the sites (%s)",
+                exp_id,
+                job.user,
+                (exp_dir / _START_REFUSED).read_text().strip(),
+            )
+            return
         sites = set(nodes_by_site(list(job.nodes or [])).keys())
         logger.info("Stop experiment %d (%s) on %s", exp_id, job.user, sorted(sites))
         try:

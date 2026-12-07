@@ -894,8 +894,8 @@ class TestJobsOfLeavingUsers:
             (11, "alice"),
             (12, "alice"),
         ]
-        assert "Job 11 of alice deleted (deactivation)" in caplog.text
-        assert "Job 12 of alice deleted (deactivation)" in caplog.text
+        assert "Job 11 of alice deleted as alice (deactivation)" in caplog.text
+        assert "Job 12 of alice deleted as alice (deactivation)" in caplog.text
         assert "2 of 2 job(s) of alice deleted" in caplog.text
 
     @pytest.mark.anyio
@@ -1036,3 +1036,67 @@ class TestJobsOfLeavingUsers:
         svc = UsersService(ldap_client, tmp_settings)
         await svc.delete_user(User(login="alice"))
         oar_client.stop_job.assert_not_awaited()
+
+    @pytest.mark.anyio
+    async def test_suspended_and_resuming_jobs_deleted(
+        self, tmp_settings, ldap_client, oar_client
+    ):
+        from app.services.user_jobs import PENDING_STATES
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(login="alice", email="a@x.org")
+        oar_client.get_jobs_details.return_value = [
+            _job(11, "Suspended"),
+            _job(12, "Resuming"),
+        ]
+        svc = UsersService(ldap_client, tmp_settings)
+        await svc.delete_user(User(login="alice"))
+        assert set(PENDING_STATES.split(",")) == {
+            "Waiting",
+            "Hold",
+            "toLaunch",
+            "Launching",
+            "Running",
+            "Suspended",
+            "Resuming",
+        }
+        assert oar_client.get_jobs_details.await_args.args[0] == PENDING_STATES
+        assert [c.args for c in oar_client.stop_job.await_args_list] == [
+            (11, "alice"),
+            (12, "alice"),
+        ]
+
+    @pytest.mark.anyio
+    async def test_refusal_by_oar_logged_with_its_reason(
+        self, tmp_settings, ldap_client, caplog
+    ):
+        """OAR refusing the owner (unknown to it): logged, owner only, the
+        OAR client having no admin credentials"""
+        import logging
+
+        import respx
+        from httpx import Response
+
+        from app.clients.oar_client import OarClient
+        from app.services.users_service import UsersService
+
+        tmp_settings.oar_api_url = "http://oar/oarapi"
+        tmp_settings.oar_api_max_requests = 2
+        ldap_client.get_user.return_value = User(login="alice", email="a@x.org")
+        with patch("app.clients.oar_client.PostgresClient"):
+            oar = OarClient(tmp_settings)
+        oar.get_jobs_details = AsyncMock(return_value=[_job(11, "Running")])
+        svc = UsersService(ldap_client, tmp_settings, oar_client=oar)
+        with (
+            respx.mock(assert_all_called=True) as router,
+            caplog.at_level(logging.INFO, logger="app.services.user_jobs"),
+        ):
+            route = router.delete("http://oar/oarapi/jobs/11.json").mock(
+                return_value=Response(403, text="unknown user alice")
+            )
+            await svc.delete_user(User(login="alice"), admin=True)
+        assert route.call_count == 1
+        assert route.calls[0].request.headers["X_REMOTE_IDENT"] == "alice"
+        ldap_client.delete_user.assert_called_once()
+        assert "Job 11 of alice NOT deleted as alice" in caplog.text
+        assert "403" in caplog.text

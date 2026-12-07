@@ -1007,6 +1007,35 @@ class TestStopExperimentSites:
         assert not (exp_dir / "wstoken.json").exists()
 
 
+class TestStartRefused:
+    async def test_epilogue_of_a_refused_start_is_a_no_op(
+        self, svc, oar, svc_settings, caplog
+    ):
+        import logging
+
+        oar.get_job_details.return_value = _make_job()
+        svc.refuse_start(42, "alice", "owner inactive at the start")
+        with (
+            patch(
+                "app.services.experiment_service._dispatch_delete",
+                new_callable=AsyncMock,
+            ) as mock_delete,
+            caplog.at_level(logging.INFO, logger="app.services.experiment_service"),
+        ):
+            await svc.stop_experiment_sites(42)
+        mock_delete.assert_not_awaited()
+        assert "never started on the sites (owner inactive" in caplog.text
+
+    def test_refusal_not_recorded_is_logged(self, svc, svc_settings, caplog):
+        import logging
+
+        home = Path(svc_settings.experiments_home_path)
+        (home / "alice").write_text("not a directory")
+        with caplog.at_level(logging.ERROR, logger="app.services.experiment_service"):
+            svc.refuse_start(42, "alice", "owner inactive at the start")
+        assert "Start refusal of experiment 42 not recorded" in caplog.text
+
+
 class TestGetExperimentStreamingToken:
     async def test_returns_token_and_owner(self, svc, oar, svc_settings):
         # the job may be finishing: the token file is the reference

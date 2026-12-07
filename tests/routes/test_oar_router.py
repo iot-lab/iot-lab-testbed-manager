@@ -50,6 +50,7 @@ def _service() -> AsyncMock:
     svc = AsyncMock()
     svc.get_owner.return_value = "alice"
     svc.delete_job.return_value = True
+    svc.refuse_start = MagicMock()
     return svc
 
 
@@ -80,6 +81,9 @@ class TestPrologueOwnerCheck:
             r = client.post("/oar/prologue", json={"jobid": 99})
         assert r.status_code == 200
         svc.start_experiment.assert_not_awaited()
+        svc.refuse_start.assert_called_once_with(
+            99, "alice", f"owner {state} at the start"
+        )
         svc.delete_job.assert_awaited_once_with(
             99, "alice", f"owner {state} at the start"
         )
@@ -140,6 +144,35 @@ class TestOarPrologue:
         app.dependency_overrides[get_experiment_service] = lambda: svc
         r = client.post("/oar/prologue", json={"jobid": 99})
         assert r.status_code == 500
+
+
+class TestRefusedStartEpilogue:
+    def test_epilogue_does_not_call_the_sites(
+        self, client, ldap_client, tmp_path, monkeypatch
+    ):
+        from app.schemas.oar import JobDetails
+        from app.services import experiment_service
+        from app.services.experiment_service import ExperimentService
+
+        ldap_client.get_user.return_value = User(login="alice", status="inactive")
+        settings = MagicMock()
+        settings.experiments_home_path = str(tmp_path)
+        oar_client = AsyncMock()
+        oar_client.get_job_details.return_value = JobDetails(
+            id=99, user="alice", state="Running", nodes={"m3-1.grenoble.iot-lab.info"}
+        )
+        oar_client.stop_job.return_value = {"id": 99, "status": "Delete request"}
+        svc = ExperimentService(oar_client, settings, site_images=MagicMock())
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        dispatch = AsyncMock()
+        monkeypatch.setattr(experiment_service, "_dispatch_multipart", dispatch)
+        monkeypatch.setattr(experiment_service, "_dispatch_delete", dispatch)
+
+        assert client.post("/oar/prologue", json={"jobid": 99}).status_code == 200
+        oar_client.stop_job.assert_awaited_once_with(99, "alice")
+        r = client.post("/oar/epilogue", json={"jobid": 99})
+        assert r.status_code == 200
+        dispatch.assert_not_awaited()
 
 
 class TestOarEpilogue:
