@@ -111,5 +111,6 @@ def get_users_service(
     ldap_client: LdapClient = Depends(get_ldap_client),
     settings: Settings = Depends(get_settings),
     tokens: TokensService = Depends(get_tokens_service),
+    oar_client: OarClient = Depends(get_oar_client),
 ) -> UsersService:
-    return UsersService(ldap_client, settings, tokens)
+    return UsersService(ldap_client, settings, tokens, oar_client)

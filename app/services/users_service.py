@@ -20,11 +20,13 @@ from app.clients.ldap_client import (
     LdapException,
     LdapUnavailableError,
 )
+from app.clients.oar_client import OarClient
 from app.clients.rest_client import RestClient
 from app.core.config import Settings
 from app.core.rate_limit import RESET_REQUEST_BY_ACCOUNT, RESET_TABLE_FULL
 from app.schemas.user import Group, User, UserState
 from app.services.tokens_service import TokensService
+from app.services.user_jobs import delete_user_jobs
 from app.utils.mail import send_email, send_template_email
 
 logger = logging.getLogger(__name__)
@@ -205,10 +207,24 @@ class UsersService:
         ldap_client: LdapClient,
         settings: Settings,
         tokens: TokensService | None = None,
+        oar_client: OarClient | None = None,
     ):
         self._ldap = ldap_client
         self._settings = settings
         self._tokens = tokens if tokens is not None else TokensService(settings)
+        self._oar_client = oar_client
+
+    @property
+    def _oar(self) -> OarClient:
+        """OAR client, created at its first use (most operations need none)"""
+        if self._oar_client is None:
+            self._oar_client = OarClient(self._settings)
+        return self._oar_client
+
+    async def _delete_jobs(self, login: str, reason: str) -> int:
+        """Delete the waiting and running jobs of a user leaving the
+        testbed: its nodes are freed. Never raises (errors logged)."""
+        return await delete_user_jobs(self._oar, login, reason)
 
     def _revoke_tokens(self, login: str, change: str) -> None:
         """Revoke every token and session of a user after a password change,
@@ -408,7 +424,10 @@ class UsersService:
                 _user_changes(old_user, mod_user),
             )
             if mod_user.status == UserState.inactive.value:
-                self._revoke_tokens(mod_user.login or "", "Deactivation")
+                try:
+                    self._revoke_tokens(mod_user.login or "", "Deactivation")
+                finally:
+                    await self._delete_jobs(mod_user.login or "", "deactivation")
 
             last = mod_user.lastName or old_user.lastName or ""
             first = mod_user.firstName or old_user.firstName or ""
@@ -456,9 +475,17 @@ class UsersService:
         try:
             old_user = self._ldap.get_user(user.login or "")
             account_id = self._account_id(user.login or "")
+            if admin:
+                # before the LDAP deletion: OAR deletes a job as its owner,
+                # an account it must still resolve
+                await self._delete_jobs(user.login or "", "deletion by an admin")
             self._ldap.delete_user(user, admin)
             logger.info("User %s deleted", user.login)
-            self._revoke_tokens(user.login or "", "Deletion")
+            try:
+                self._revoke_tokens(user.login or "", "Deletion")
+            finally:
+                if not admin:
+                    await self._delete_jobs(user.login or "", "account deletion")
             await self._delete_streamed_data(user.login or "", account_id)
             email = old_user.email or ""
             if not email.endswith("@iot-lab.info") and mailing_list:

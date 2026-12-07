@@ -32,6 +32,16 @@ def ldap_client():
     return MagicMock()
 
 
+@pytest.fixture(autouse=True)
+def oar_client():
+    """OAR client of the services built without one: no job by default"""
+    oar = MagicMock()
+    oar.get_jobs_details = AsyncMock(return_value=[])
+    oar.stop_job = AsyncMock()
+    with patch("app.services.users_service.OarClient", return_value=oar):
+        yield oar
+
+
 class TestUsersServiceSync:
     def test_get_users_delegates_to_ldap(self, tmp_settings, ldap_client):
         from app.services.users_service import UsersService
@@ -845,3 +855,184 @@ class TestPasswordResetLinks:
         expires, code = self._valid()
         with pytest.raises(RuntimeError, match="Reset password error"):
             await svc.confirm_password_reset("alice", expires, code, "Newpass1!xyz")
+
+
+def _job(job_id: int, state: str, user: str = "alice"):
+    from app.schemas.oar import JobDetails
+
+    return JobDetails(id=job_id, user=user, state=state)
+
+
+class TestJobsOfLeavingUsers:
+    """The waiting and running jobs of a deactivated or deleted user are
+    deleted (nodes freed), best effort"""
+
+    @pytest.mark.anyio
+    async def test_deactivation_deletes_waiting_and_running_jobs(
+        self, tmp_settings, ldap_client, oar_client, caplog
+    ):
+        import logging
+
+        from app.services.user_jobs import PENDING_STATES
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(login="alice", status="active")
+        oar_client.get_jobs_details.return_value = [
+            _job(11, "Waiting"),
+            _job(12, "Running"),
+        ]
+        svc = UsersService(ldap_client, tmp_settings)
+        with (
+            patch("app.services.users_service._send", new_callable=AsyncMock),
+            caplog.at_level(logging.INFO, logger="app.services.user_jobs"),
+        ):
+            await svc.modify_user(User(login="alice", status="inactive"), by="admin")
+        oar_client.get_jobs_details.assert_awaited_once_with(
+            PENDING_STATES, "0", "0", include_nodes=False, user_login="alice"
+        )
+        assert [c.args for c in oar_client.stop_job.await_args_list] == [
+            (11, "alice"),
+            (12, "alice"),
+        ]
+        assert "Job 11 of alice deleted (deactivation)" in caplog.text
+        assert "Job 12 of alice deleted (deactivation)" in caplog.text
+        assert "2 of 2 job(s) of alice deleted" in caplog.text
+
+    @pytest.mark.anyio
+    async def test_other_changes_keep_the_jobs(
+        self, tmp_settings, ldap_client, oar_client
+    ):
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(login="alice", status="active")
+        svc = UsersService(ldap_client, tmp_settings)
+        await svc.modify_user(User(login="alice", firstName="Alice"))
+        oar_client.get_jobs_details.assert_not_awaited()
+
+    @pytest.mark.anyio
+    async def test_delete_failure_logged_deactivation_done(
+        self, tmp_settings, ldap_client, oar_client, caplog
+    ):
+        import logging
+
+        from app.clients.oar_client import OarException
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(login="alice", status="active")
+        oar_client.get_jobs_details.return_value = [
+            _job(11, "Running"),
+            _job(12, "Waiting"),
+        ]
+        oar_client.stop_job.side_effect = [OarException("OAR stop job error"), {}]
+        tokens = MagicMock()
+        tokens.revoke_all.return_value = 1
+        svc = UsersService(ldap_client, tmp_settings, tokens)
+        with (
+            patch("app.services.users_service._send", new_callable=AsyncMock),
+            caplog.at_level(logging.INFO, logger="app.services.user_jobs"),
+        ):
+            await svc.modify_user(User(login="alice", status="inactive"))
+        ldap_client.modify_user.assert_called_once()
+        tokens.revoke_all.assert_called_once_with("alice")
+        errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+        assert len(errors) == 1
+        assert "Job 11 of alice NOT deleted" in errors[0].getMessage()
+        assert "Job 12 of alice deleted" in caplog.text
+
+    @pytest.mark.anyio
+    async def test_listing_failure_logged_deactivation_done(
+        self, tmp_settings, ldap_client, oar_client, caplog
+    ):
+        import logging
+
+        from app.clients.oar_client import OarException
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(login="alice", status="active")
+        oar_client.get_jobs_details.side_effect = OarException("down")
+        svc = UsersService(ldap_client, tmp_settings)
+        with (
+            patch("app.services.users_service._send", new_callable=AsyncMock),
+            caplog.at_level(logging.ERROR, logger="app.services.user_jobs"),
+        ):
+            await svc.modify_user(User(login="alice", status="inactive"))
+        ldap_client.modify_user.assert_called_once()
+        assert "Jobs of alice NOT listed" in caplog.text
+
+    @pytest.mark.anyio
+    async def test_jobs_deleted_when_tokens_not_revoked(
+        self, tmp_settings, ldap_client, oar_client
+    ):
+        from app.services.users_service import TokensRevocationError, UsersService
+
+        ldap_client.get_user.return_value = User(login="alice", status="active")
+        oar_client.get_jobs_details.return_value = [_job(11, "Running")]
+        tokens = MagicMock()
+        tokens.revoke_all.side_effect = OSError("read-only")
+        svc = UsersService(ldap_client, tmp_settings, tokens)
+        with pytest.raises(TokensRevocationError):
+            await svc.modify_user(User(login="alice", status="inactive"))
+        oar_client.stop_job.assert_awaited_once_with(11, "alice")
+
+    @pytest.mark.anyio
+    async def test_admin_deletion_deletes_jobs_before_the_account(
+        self, tmp_settings, ldap_client, oar_client
+    ):
+        from app.services.users_service import UsersService
+
+        order: list[str] = []
+        ldap_client.get_user.return_value = User(login="alice", email="a@x.org")
+        ldap_client.delete_user.side_effect = lambda *a: order.append("ldap")
+        oar_client.get_jobs_details.return_value = [
+            _job(11, "Hold"),
+            _job(12, "Launching"),
+        ]
+
+        async def stop(job_id, login):
+            order.append(f"job {job_id}")
+            return {}
+
+        oar_client.stop_job.side_effect = stop
+        svc = UsersService(ldap_client, tmp_settings)
+        await svc.delete_user(User(login="alice"), admin=True)
+        # OAR deletes a job as its owner, an account it must still resolve
+        assert order == ["job 11", "job 12", "ldap"]
+
+    @pytest.mark.anyio
+    async def test_admin_deletion_done_despite_a_failure(
+        self, tmp_settings, ldap_client, oar_client
+    ):
+        from app.clients.oar_client import OarException
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(login="alice", email="a@x.org")
+        oar_client.get_jobs_details.return_value = [_job(11, "Running")]
+        oar_client.stop_job.side_effect = OarException("OAR stop job error")
+        svc = UsersService(ldap_client, tmp_settings)
+        await svc.delete_user(User(login="alice"), admin=True)
+        ldap_client.delete_user.assert_called_once()
+
+    @pytest.mark.anyio
+    async def test_self_service_deletion_deletes_jobs(
+        self, tmp_settings, ldap_client, oar_client
+    ):
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(login="alice", email="a@x.org")
+        oar_client.get_jobs_details.return_value = [_job(11, "toLaunch")]
+        svc = UsersService(ldap_client, tmp_settings)
+        await svc.delete_user(User(login="alice"), admin=False)
+        ldap_client.delete_user.assert_called_once()
+        oar_client.stop_job.assert_awaited_once_with(11, "alice")
+
+    @pytest.mark.anyio
+    async def test_jobs_of_another_user_kept(
+        self, tmp_settings, ldap_client, oar_client
+    ):
+        from app.services.users_service import UsersService
+
+        ldap_client.get_user.return_value = User(login="alice", email="a@x.org")
+        oar_client.get_jobs_details.return_value = [_job(11, "Running", "bob")]
+        svc = UsersService(ldap_client, tmp_settings)
+        await svc.delete_user(User(login="alice"))
+        oar_client.stop_job.assert_not_awaited()
