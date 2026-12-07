@@ -28,11 +28,14 @@ class ArchiImages(BaseModel):
 
 
 class YoctoImages(BaseModel):
-    """Yocto distros offered for an OAR archi on a site, and the distro its
-    nodes boot by default (none when the default is not a Yocto image)"""
+    """Images offered for an OAR archi on a site: the Yocto distros (none for
+    an archi without Yocto image), the Yocto distro its nodes boot by default
+    (none when the default is not a Yocto image) and the full default choice
+    of the site (yocto:<distro> or oci)"""
 
     distros: list[str]
     default: str | None = None
+    default_image: str
 
 
 def archi_base(archi: str) -> str:
@@ -45,15 +48,17 @@ def archi_base(archi: str) -> str:
 
 
 def yocto_images(offers: dict[str, ArchiImages]) -> dict[str, YoctoImages]:
-    """Yocto images of the archis offering at least one Yocto distro"""
+    """Images of every archi the site offers, with its default choice"""
     result: dict[str, YoctoImages] = {}
     for archi, offer in sorted(offers.items()):
-        if not offer.yocto:
-            continue
         default = None
         if offer.default.startswith(YOCTO_PREFIX):
             default = offer.default[len(YOCTO_PREFIX) :]
-        result[archi] = YoctoImages(distros=sorted(offer.yocto), default=default)
+        result[archi] = YoctoImages(
+            distros=sorted(offer.yocto),
+            default=default,
+            default_image=offer.default,
+        )
     return result
 
 

@@ -99,8 +99,21 @@ class TestSiteYocto:
             images_client.get("/sites/grenoble/yocto")
         assert r.status_code == 200
         assert r.json() == {
-            "a8": {"distros": ["dunfell", "walnascar"], "default": "walnascar"},
-            "rpi3": {"distros": ["dunfell", "walnascar"], "default": "dunfell"},
+            "a8": {
+                "distros": ["dunfell", "walnascar"],
+                "default": "walnascar",
+                "default_image": "yocto:walnascar",
+            },
+            "rpi3": {
+                "distros": ["dunfell", "walnascar"],
+                "default": "dunfell",
+                "default_image": "yocto:dunfell",
+            },
+            "jetson-nano": {
+                "distros": [],
+                "default": None,
+                "default_image": "oci",
+            },
         }
         assert again.json() == r.json()
         # the second call served from the cache, the third after 300 s not

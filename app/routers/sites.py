@@ -51,10 +51,12 @@ async def get_site_yocto(
     current_user: User = Depends(require_scopes("read")),
     service: SiteImagesService = Depends(get_site_images_service),
 ) -> dict[str, YoctoImages]:
-    """Yocto images offered on a site, per OAR archi (a8, rpi3): the distros
-    the nodes can boot (image=yocto:<distro>) and their default one. The
-    archis without Yocto image are absent; image=oci and
-    image=oci:<reference> are checked at submission."""
+    """Images offered on a site, per OAR archi (a8, rpi3, jetson-orin): the
+    Yocto distros the nodes can boot (image=yocto:<distro>, empty for an archi
+    without Yocto image), their Yocto default (null when the default is not a
+    Yocto image) and default_image, the full default choice of the site
+    (yocto:<distro> or oci). image=oci and image=oci:<reference> are checked
+    at submission."""
     try:
         return await service.get_yocto(site)
     except UnknownSiteError as exc:

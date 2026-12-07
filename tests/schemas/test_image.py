@@ -355,9 +355,18 @@ def test_yocto_images() -> None:
     offers = dict(OFFERS["grenoble"], **OFFERS["saclay"])
     offers["rpi4"] = ArchiImages(default="oci", yocto=["walnascar"], oci=True)
     assert yocto_images(offers) == {
-        "a8": YoctoImages(distros=["dunfell", "walnascar"], default="walnascar"),
-        "rpi3": YoctoImages(distros=["dunfell", "walnascar"], default="dunfell"),
-        "rpi4": YoctoImages(distros=["walnascar"], default=None),
+        "a8": YoctoImages(
+            distros=["dunfell", "walnascar"],
+            default="walnascar",
+            default_image="yocto:walnascar",
+        ),
+        "jetson-orin": YoctoImages(distros=[], default=None, default_image="oci"),
+        "rpi3": YoctoImages(
+            distros=["dunfell", "walnascar"],
+            default="dunfell",
+            default_image="yocto:dunfell",
+        ),
+        "rpi4": YoctoImages(distros=["walnascar"], default=None, default_image="oci"),
     }
 
 

@@ -128,7 +128,7 @@ All routes are mounted under `API_PREFIX` (default `/api`).
 | `/groups` | Group management | Admin |
 | `/statistics` | Cached testbed statistics; `/statistics/summary`: weekly usage summary of the statistics page of the web portal | Admin |
 | `/sites` | Site and node inventory (public) | — |
-| `/sites/{site}/yocto` | Yocto images offered on a site per OAR archi, `{"a8": {"distros": ["dunfell", "walnascar"], "default": "walnascar"}}`, read from its site manager (`GET /images`, kept 5 minutes); 404 unknown site, 503 site manager unreachable | User (`read`) |
+| `/sites/{site}/yocto` | Images offered on a site per OAR archi, `{"a8": {"distros": ["dunfell", "walnascar"], "default": "walnascar", "default_image": "yocto:walnascar"}}` (`distros` empty and `default` null for an archi without Yocto image or whose default is not Yocto, `default_image` the full default choice, `yocto:<distro>` or `oci`), read from its site manager (`GET /images`, kept 5 minutes); 404 unknown site, 503 site manager unreachable | User (`read`) |
 | `/drawgantt` | Gantt chart data for the scheduler (public) | — |
 | `/radio`, `/sites/{site}/radio` | Radio links between the nodes, and the measures they come from | - (read), campaign account or Admin (upload), Admin (changes) |
 | `/oar` | OAR prologue/epilogue callbacks | — |
