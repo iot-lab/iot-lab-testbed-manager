@@ -524,10 +524,18 @@ def test_update_statistics(as_admin):
 # ─── oar (prologue/epilogue) ───────────────────────────────────────────────────
 
 
+def _ldap_with(user: User) -> MagicMock:
+    ldap = MagicMock()
+    ldap.get_user.return_value = user
+    return ldap
+
+
 def test_oar_prologue(as_admin):
     svc = AsyncMock()
     svc.start_experiment.return_value = None
+    svc.get_owner.return_value = "testuser"
     app.dependency_overrides[get_experiment_service] = lambda: svc
+    app.dependency_overrides[get_ldap_client] = lambda: _ldap_with(_USER)
     r = as_admin.post("/oar/prologue", json={"jobid": 42})
     assert r.status_code == 200
     svc.start_experiment.assert_awaited_once_with(42)
@@ -536,7 +544,9 @@ def test_oar_prologue(as_admin):
 def test_oar_prologue_accepts_legacy_id(as_admin):
     svc = AsyncMock()
     svc.start_experiment.return_value = None
+    svc.get_owner.return_value = "testuser"
     app.dependency_overrides[get_experiment_service] = lambda: svc
+    app.dependency_overrides[get_ldap_client] = lambda: _ldap_with(_USER)
     r = as_admin.post("/oar/prologue", json={"id": 42})
     assert r.status_code == 200
     svc.start_experiment.assert_awaited_once_with(42)

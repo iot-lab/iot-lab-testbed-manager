@@ -35,6 +35,7 @@ from app.schemas.site_images import (
     YOCTO_PREFIX,
     ArchiImages,
 )
+from app.services.user_jobs import delete_job
 from app.utils.nodes import nodes_by_site
 
 if TYPE_CHECKING:
@@ -564,6 +565,15 @@ class ExperimentService:
             return _read_deployment(exp_dir, exp_id)
         except FileNotFoundError:
             return {"1": list(job.nodes or [])}
+
+    async def get_owner(self, exp_id: int) -> str:
+        """Login of the owner of a job (prologue check)"""
+        job = await self._oar.get_job_details(exp_id)
+        return job.user or ""
+
+    async def delete_job(self, exp_id: int, owner: str, reason: str) -> bool:
+        """Delete a job as its owner (best effort, errors logged)"""
+        return await delete_job(self._oar, exp_id, owner, reason)
 
     async def start_experiment(self, exp_id: int) -> None:
         """Called by OAR prologue — dispatches experiment to site managers."""
