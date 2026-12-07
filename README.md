@@ -136,6 +136,23 @@ All routes are mounted under `API_PREFIX` (default `/api`).
 
 Authentication is HTTP Basic, verified against LDAP. Admin endpoints additionally require the user to be a member of the `admin` LDAP group.
 
+### Experiments of the users leaving the testbed
+
+The deactivation of an account (`PUT /users/{login}` with
+`"status": "inactive"`, self-service `DELETE /user`) and its deletion by an
+admin (`DELETE /users/{login}`) revoke its tokens and delete its OAR jobs
+in the states Waiting, Hold, toLaunch, Launching and Running (OAR API
+`DELETE jobs/<id>` as the owner, as `iotlab-experiment stop`), so that its
+nodes are freed; an admin deletion deletes them before the LDAP account,
+which OAR must still resolve. Each job deleted is logged (login, job id,
+reason); a job not deleted is logged as an error and does not fail the
+change (delete it by hand). The OAR prologue (`POST /oar/prologue`) reads
+the owner of the job in LDAP before starting it on the sites: an owner
+inactive or deleted since the submission gets no start, the job is deleted
+10 s after the prologue answered 200 (the job is Running then, the
+deletion the one of a running experiment), with a warning in the logs. An
+LDAP that does not answer starts the experiment as before, with a warning.
+
 ### Images of the open Linux nodes
 
 An experiment chooses the image of its open Linux nodes in
