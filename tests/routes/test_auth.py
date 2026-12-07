@@ -737,15 +737,33 @@ def test_password_change_revocation_failure_500(client, tokens, ldap, monkeypatc
     ldap.modify_password.assert_called_once()
 
 
-def test_password_reset_revokes_all(client, tokens, ldap, monkeypatch):
+def _admin_reset(client: TestClient, ldap: MagicMock, monkeypatch, **kwargs):
     from app.services import users_service as users_module
 
     monkeypatch.setattr(users_module, "_send_tmpl", AsyncMock())
+    ldap.is_user_admin.return_value = True
     ldap.reset_password.return_value = User(login="alice", email="a@b.fr")
+    return client.post("/users/alice/reset_password", **kwargs)
+
+
+def test_admin_password_reset_revokes_all(client, tokens, ldap, monkeypatch):
     _two_tokens(client, tokens)
-    r = client.post("/users/reset_password", json={"email": "a@b.fr"})
+    r = _admin_reset(client, ldap, monkeypatch, headers=_basic("admin", "pw"))
     assert r.status_code == 200
+    ldap.reset_password.assert_called_once()
     assert tokens.list("alice") == []
+
+
+def test_admin_password_reset_revocation_failure_500(client, tokens, ldap, monkeypatch):
+    _two_tokens(client, tokens)
+
+    def broken(login: str) -> int:
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(tokens, "revoke_all", broken)
+    r = _admin_reset(client, ldap, monkeypatch, headers=_basic("admin", "pw"))
+    assert r.status_code == 500
+    assert "tokens" in r.json()["detail"]
 
 
 def test_deactivation_revokes_all(client, tokens, ldap, monkeypatch):
