@@ -219,9 +219,14 @@ class TestAliasPropertiesArchi:
         p = AliasProperties(archi="wsn430:cc1101", site="grenoble")
         assert p.archi == "wsn430:cc1101"
 
+    def test_valid_archi_without_radio(self):
+        for archi in ("openmoteb", "esp32-c6c1", "walt"):
+            p = AliasProperties(archi=archi, site="strasbourg")
+            assert p.archi == archi
+
     def test_invalid_archi_format(self):
         for archi in (
-            "m3",
+            "",
             "m3:",
             ":at86rf231",
             "M3:at86rf231",
