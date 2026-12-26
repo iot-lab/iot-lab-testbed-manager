@@ -33,6 +33,7 @@ from app.services.destinations_service import DestinationsService
 from app.services.experiment_service import ExperimentService
 from app.services.experiments_service import ExperimentsService
 from app.services.nodes_service import NodesService
+from app.utils.nodes import get_node_id
 
 router = APIRouter(prefix="/experiments", tags=["experiments"])
 logger = logging.getLogger(__name__)
@@ -318,7 +319,8 @@ async def get_experiment_nodes_ids(
         for props in nodes_props:
             site = props.get("site", "")
             archi = (props.get("archi") or "").split(":")[0]
-            node_id = int(props.get("uid") or 0)
+            # the number of the node name (m3-1): the uid is a hardware id
+            node_id = get_node_id(props.get("network_address") or "")
             site_archi_ids.setdefault(site, {}).setdefault(archi, []).append(node_id)
         items = [
             {

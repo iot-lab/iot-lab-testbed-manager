@@ -247,30 +247,60 @@ class TestGetExperimentDeployment:
         assert r.status_code == 500
 
 
+def _m3_node(node_id: int, uid: str, site: str = "grenoble") -> dict[str, str]:
+    """Properties of an M3 node: its uid is a hardware id, not its number"""
+    return {
+        "site": site,
+        "archi": "m3:at86rf231",
+        "uid": uid,
+        "network_address": f"m3-{node_id}.{site}.iot-lab.info",
+    }
+
+
 class TestGetExperimentNodesIds:
-    def test_success(self, as_user):
+    @pytest.mark.parametrize("uid", ["2354", "b564", ""])
+    def test_id_of_the_node_name(self, as_user, uid):
         svc = AsyncMock()
-        svc.get_experiment_nodes.return_value = [
-            {"site": "grenoble", "archi": "m3:at86rf231", "uid": "1"}
-        ]
+        svc.get_experiment_nodes.return_value = [_m3_node(1, uid)]
         app.dependency_overrides[get_experiment_service] = lambda: svc
         r = as_user.get("/experiments/42/nodes_ids")
         assert r.status_code == 200
-        data = r.json()
-        assert "items" in data
         # Java-compatible output: a per-site dict with archi -> range string.
-        assert data["items"][0]["grenoble"]["m3"] == "1"
+        assert r.json() == {"items": [{"grenoble": {"m3": "1"}}]}
 
     def test_range_string_format(self, as_user):
         svc = AsyncMock()
         svc.get_experiment_nodes.return_value = [
-            {"site": "grenoble", "archi": "m3:at86rf231", "uid": str(i)}
-            for i in (1, 2, 3, 7)
+            _m3_node(3, "b564"),
+            _m3_node(1, "2354"),
+            _m3_node(7, "9181"),
+            _m3_node(2, "a093"),
         ]
         app.dependency_overrides[get_experiment_service] = lambda: svc
         r = as_user.get("/experiments/42/nodes_ids")
         assert r.status_code == 200
         assert r.json()["items"][0]["grenoble"]["m3"] == "1-3+7"
+
+    def test_sites_and_archis(self, as_user):
+        svc = AsyncMock()
+        svc.get_experiment_nodes.return_value = [
+            _m3_node(4, "c170"),
+            _m3_node(12, "7906", site="lille"),
+            {
+                "site": "saclay",
+                "archi": "st-lrwan1:sx1276",
+                "uid": "",
+                "network_address": "st-lrwan1-5.saclay.iot-lab.info",
+            },
+        ]
+        app.dependency_overrides[get_experiment_service] = lambda: svc
+        r = as_user.get("/experiments/42/nodes_ids")
+        assert r.status_code == 200
+        assert r.json()["items"] == [
+            {"grenoble": {"m3": "4"}},
+            {"lille": {"m3": "12"}},
+            {"saclay": {"st-lrwan1": "5"}},
+        ]
 
     def test_500_on_exception(self, as_user):
         svc = AsyncMock()
