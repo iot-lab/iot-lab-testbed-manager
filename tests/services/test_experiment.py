@@ -1129,6 +1129,29 @@ class TestReloadExperiment:
         new_dir = Path(svc_settings.experiments_home_path) / "alice" / "90"
         assert (new_dir / "fw.elf").exists()
 
+    @pytest.mark.parametrize(
+        ("scheduled", "reservation"),
+        [({}, None), ({"reservation": "1789475940"}, "1789475940")],
+        ids=["as soon as possible", "another date"],
+    )
+    async def test_old_reservation_not_sent_again(
+        self, svc, oar, svc_settings, scheduled, reservation
+    ):
+        oar.get_job_details.return_value = _make_job(state="Terminated")
+        oar.submit_job.return_value = {"id": 92}
+        exp = PhysicalNodesExperiment(
+            name="t",
+            duration=60,
+            reservation=1704103200,
+            nodes=["m3-1.grenoble.iot-lab.info"],
+        )
+        _write_exp_file(svc_settings, "alice", 42, exp)
+        await svc.reload_experiment(42, "alice", scheduled)
+        assert oar.submit_job.call_args[0][0].reservation == reservation
+        new_dir = Path(svc_settings.experiments_home_path) / "alice" / "92"
+        stored = json.loads((new_dir / "92.json").read_text())
+        assert stored.get("reservation") == reservation
+
 
 class TestRunExperimentScripts:
     async def test_dispatches_script(self, svc, oar, svc_settings):

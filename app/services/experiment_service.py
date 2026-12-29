@@ -820,9 +820,9 @@ class ExperimentService:
             await self._check_image_offers(
                 exp, await self._oar.get_nodes_properties_by_na()
             )
-        # Apply scheduled overrides
-        if "reservation" in scheduled:
-            exp = exp.model_copy(update={"reservation": scheduled["reservation"]})
+        # As soon as possible without a new date: the one of the first
+        # submission is over, OAR cancels a job that is too old
+        exp = exp.model_copy(update={"reservation": scheduled.get("reservation")})
         if "duration" in scheduled:
             exp = exp.model_copy(update={"duration": int(scheduled["duration"])})
 
