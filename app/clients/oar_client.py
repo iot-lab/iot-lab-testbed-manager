@@ -189,13 +189,15 @@ def _submission_error(message: str) -> OarException:
 def _format_reservation(reservation: int | str) -> str:
     """OAR wants "YYYY-MM-DD HH:MM:SS" in the OAR server's local time.
 
-    The clients send epoch seconds; the Java service formatted them with the
-    JVM default zone, i.e. UTC in the containers, which is also the zone of
-    the oar-server container. Strings are passed through unchanged.
+    The clients send epoch seconds, iotlab-experiment reload as a string; the
+    Java service formatted them with the JVM default zone, i.e. UTC in the
+    containers, which is also the zone of the oar-server container. Other
+    strings are passed through unchanged.
     """
-    if isinstance(reservation, int):
-        return datetime.fromtimestamp(reservation, tz=UTC).strftime("%Y-%m-%d %H:%M:%S")
-    return reservation
+    if isinstance(reservation, str) and not reservation.isdecimal():
+        return reservation
+    date = datetime.fromtimestamp(int(reservation), tz=UTC)
+    return date.strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _iso8601(epoch_seconds: int) -> str:
