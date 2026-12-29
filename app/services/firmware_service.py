@@ -173,29 +173,29 @@ class FirmwareService:
             raise ValueError(f"Firmware {new_firmware.name} already exists")
 
         user_dir = self._user_dir(user_login)
+        name = new_firmware.name or old_name
         old_dir = user_dir / old_name
-        new_dir = user_dir / (new_firmware.name or old_name)
-
-        if old_name != new_firmware.name:
-            shutil.copytree(old_dir, new_dir)
-            # Remove old JSON, copy new
-            for f in old_dir.iterdir():
-                if f.suffix == ".json":
-                    f.unlink()
-            shutil.rmtree(old_dir, ignore_errors=True)
+        new_dir = user_dir / name
+        renamed = new_dir != old_dir
+        if renamed:
+            # not a firmware before its description, which is written last: the
+            # old one is there until then
+            shutil.copytree(old_dir, new_dir, dirs_exist_ok=True)
 
         if new_content is not None:
             # Get old file to remove if filename changed
-            meta = _read_firmware_meta(user_dir, new_firmware.name or old_name)
+            meta = _read_firmware_meta(user_dir, old_name)
             if meta.filename != new_firmware.filename:
                 old_fw_file = new_dir / (meta.filename or "")
                 old_fw_file.unlink(missing_ok=True)
-            _write_firmware(
-                user_dir, new_firmware.name or old_name, new_firmware, new_content
-            )
+            _write_firmware(user_dir, name, new_firmware, new_content)
         else:
-            meta_file = new_dir / f"{new_firmware.name}.json"
+            meta_file = new_dir / f"{name}.json"
             meta_file.write_text(new_firmware.model_dump_json(exclude_none=True))
+
+        if renamed:
+            (new_dir / f"{old_name}.json").unlink(missing_ok=True)
+            shutil.rmtree(old_dir, ignore_errors=True)
 
     def delete_user_firmware(self, user_login: str, fw_name: str) -> None:
         fw_dir = self._user_dir(user_login) / fw_name

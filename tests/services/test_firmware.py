@@ -237,6 +237,73 @@ class TestFirmwareService:
         with pytest.raises(FileNotFoundError):
             svc.get_firmware("alice", "old")
 
+    def test_modify_firmware_rename_and_content(self, tmp_settings):
+        """The web portal sends both at once when the user changes both."""
+        from app.schemas.firmware import Firmware
+        from app.services.firmware_service import FirmwareService
+
+        svc = FirmwareService(tmp_settings)
+        fw = Firmware(name="old", filename="old.elf", archi="m3")
+        svc.save_user_firmware("alice", fw, b"\x7fELF" + b"\x00" * 50)
+        content = b"\x7fELF" + b"\x01" * 64
+        new_fw = Firmware(name="new", filename="new.elf", archi="m3")
+        svc.modify_user_firmware("alice", "old", new_fw, content)
+        assert [fw.name for fw in svc.get_firmwares("alice")] == ["new"]
+        path = svc.get_firmware_file("alice", "new")
+        assert path.read_bytes() == content
+        assert sorted(f.name for f in path.parent.iterdir()) == ["new.elf", "new.json"]
+        assert not (path.parent.parent / "old").exists()
+
+    def test_modify_firmware_rename_keeps_the_file(self, tmp_settings):
+        from app.schemas.firmware import Firmware
+        from app.services.firmware_service import FirmwareService
+
+        svc = FirmwareService(tmp_settings)
+        content = b"\x7fELF" + b"\x00" * 50
+        fw = Firmware(name="old", filename="fw.elf", archi="m3")
+        svc.save_user_firmware("alice", fw, content)
+        new_fw = Firmware(name="new", filename="fw.elf", archi="m3")
+        svc.modify_user_firmware("alice", "old", new_fw, None)
+        path = svc.get_firmware_file("alice", "new")
+        assert path.read_bytes() == content
+        assert sorted(f.name for f in path.parent.iterdir()) == ["fw.elf", "new.json"]
+
+    def test_modify_firmware_rename_over_a_leftover(self, tmp_settings):
+        """A directory without a description is not a firmware."""
+        from app.schemas.firmware import Firmware
+        from app.services.firmware_service import FirmwareService
+
+        svc = FirmwareService(tmp_settings)
+        content = b"\x7fELF" + b"\x00" * 50
+        fw = Firmware(name="old", filename="fw.elf", archi="m3")
+        svc.save_user_firmware("alice", fw, content)
+        leftover = svc.get_firmware_file("alice", "old").parent.parent / "new"
+        leftover.mkdir()
+        (leftover / "old.json").write_text("{}")
+        new_fw = Firmware(name="new", filename="fw.elf", archi="m3")
+        svc.modify_user_firmware("alice", "old", new_fw, None)
+        assert svc.get_firmware_file("alice", "new").read_bytes() == content
+
+    def test_modify_firmware_old_one_kept_until_the_new_one_is_written(
+        self, tmp_settings, monkeypatch
+    ):
+        from app.schemas.firmware import Firmware
+        from app.services import firmware_service
+
+        svc = firmware_service.FirmwareService(tmp_settings)
+        fw = Firmware(name="old", filename="fw.elf", archi="m3")
+        svc.save_user_firmware("alice", fw, b"\x7fELF" + b"\x00" * 50)
+
+        def disk_full(*_args: object) -> None:
+            raise OSError("No space left on device")
+
+        monkeypatch.setattr(firmware_service, "_write_firmware", disk_full)
+        new_fw = Firmware(name="new", filename="fw.elf", archi="m3")
+        with pytest.raises(OSError, match="No space left"):
+            svc.modify_user_firmware("alice", "old", new_fw, b"\x7fELF" + b"\x01" * 64)
+        assert [fw.name for fw in svc.get_firmwares("alice")] == ["old"]
+        assert svc.get_firmware_file("alice", "old").exists()
+
     def test_modify_firmware_update_content(self, tmp_settings):
         from app.schemas.firmware import Firmware
         from app.services.firmware_service import FirmwareService
